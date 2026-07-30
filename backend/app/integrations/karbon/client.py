@@ -214,6 +214,50 @@ class KarbonClient:
     def list_work_items(self, top: int = 200) -> list[dict[str, Any]]:
         return self.get("WorkItems", **{"$top": top}).items
 
+    def list_work_item_documents(self, work_item_key: str) -> list[dict[str, Any]]:
+        """Documents attached to a work item.
+
+        The exact path is not confirmed for every tenant, so this tries the plausible
+        candidates and returns the first that responds. `scripts/karbon_probe.py` resolves
+        which one your tenant actually uses; until then, trying in order costs one extra
+        request on a miss and nothing once the first candidate works.
+        """
+        for path in (
+            f"WorkItems/{work_item_key}/Documents",
+            f"WorkItems/{work_item_key}/Attachments",
+        ):
+            try:
+                response = self.get(path)
+            except KarbonError:
+                continue
+            if response.ok:
+                return response.items
+        return []
+
+    def download_document(self, download_path: str) -> bytes | None:
+        """Fetch a document's bytes. Returns None if it could not be retrieved."""
+        try:
+            response = self.request("GET", download_path)
+        except KarbonError as exc:
+            logger.warning("Karbon document download failed: %s", exc)
+            return None
+        if not response.ok:
+            logger.warning("Karbon document download returned HTTP %d", response.status_code)
+            return None
+        # `payload` is only populated for JSON; a binary body needs the raw bytes, which
+        # `request` does not retain. Re-fetch directly for the binary case.
+        return self._raw_get(download_path)
+
+    def _raw_get(self, path: str) -> bytes | None:
+        url = path if path.startswith("http") else f"{self.base_url}/{path.lstrip('/')}"
+        try:
+            with httpx.Client(timeout=60.0, follow_redirects=True) as client:
+                response = client.get(url, headers=self._headers())
+        except httpx.HTTPError as exc:
+            logger.warning("Karbon binary fetch failed: %s", exc)
+            return None
+        return response.content if response.status_code == 200 else None
+
     def matching_work_items(self, patterns: list[str] | None = None) -> list[dict[str, Any]]:
         """Work items whose title contains any configured pattern (spec item 4).
 

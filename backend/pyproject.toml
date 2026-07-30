@@ -60,3 +60,10 @@ ignore = [
     # "Role.ADMIN" to "admin", and the codebase uses `.value` explicitly throughout.
     "UP042",
 ]
+
+[tool.ruff.lint.per-file-ignores]
+# Migration bodies are emitted by `alembic revision --autogenerate` and are write-once:
+# once applied, a migration is never edited again. Reflowing generated column definitions
+# by hand risks a typo in a schema definition to buy nothing, so line length is not
+# enforced there. Everything else still is.
+"alembic/versions/*" = ["E501"]

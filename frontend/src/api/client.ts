@@ -211,6 +211,32 @@ export interface ClientRequest {
   marked_sent_at: string | null;
 }
 
+export interface WorkItem {
+  id: number;
+  karbon_key: string;
+  title: string;
+  client_ref: string;
+  client_name: string;
+  assignee_email: string;
+  karbon_status: string;
+  in_scope: boolean;
+  scope_is_pinned: boolean;
+  matched_pattern: string;
+  sync_state: 'never_synced' | 'ok' | 'failed';
+  last_synced_at: string | null;
+  last_sync_error: string;
+  documents_ingested: number;
+  first_seen_at: string;
+}
+
+export interface SyncResult {
+  skipped: number;
+  synced: number;
+  failed: number;
+  documents: number;
+  error: string;
+}
+
 export interface RuntimeSettings {
   environment: string;
   karbon_base_url: string;

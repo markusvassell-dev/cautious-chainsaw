@@ -10,6 +10,7 @@ import Login from './pages/Login';
 import MissingInformation from './pages/MissingInformation';
 import Placeholder from './pages/Placeholder';
 import Users from './pages/Users';
+import WorkItems from './pages/WorkItems';
 
 export default function App() {
   const { user, loading } = useAuth();
@@ -42,22 +43,10 @@ export default function App() {
         <Route path="/documents" element={<Documents />} />
         <Route path="/missing-information" element={<MissingInformation />} />
 
+        {/* Built in Phase 2 */}
+        <Route path="/work-items" element={<WorkItems />} />
+
         {/* Scheduled for later phases — see docs/roadmap.md */}
-        <Route
-          path="/work-items"
-          element={
-            <Placeholder
-              title="Work items"
-              description="Karbon work items in scope for automated bookkeeping."
-              phase="Phase 2 — Karbon sync"
-              delivers={[
-                'Discover work items by the configurable name patterns',
-                'Show document detection state and the last sync time',
-                'Drill into a single work item and its source files',
-              ]}
-            />
-          }
-        />
         <Route
           path="/runs"
           element={

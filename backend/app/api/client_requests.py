@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Body, Depends, HTTPException, Request, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -111,8 +111,10 @@ def send_now(
 @router.post("/{request_id}/mark-sent", response_model=ClientRequestRead)
 def mark_sent_to_client(
     request_id: int,
-    payload: MarkSentRequest,
     request: Request,
+    # Every field on MarkSentRequest is optional, so a caller with nothing to add should
+    # not have to post an empty object just to satisfy the parser.
+    payload: MarkSentRequest = Body(default_factory=MarkSentRequest),
     db: Session = Depends(get_db),
     user: User = Depends(require_staff),
 ) -> ClientRequestRead:

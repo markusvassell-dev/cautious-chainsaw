@@ -61,6 +61,21 @@ def dispatch_due_client_requests() -> dict[str, int]:
     return {"dispatched": sent}
 
 
+@celery_app.task(name="worker.tasks.sync_karbon")
+def sync_karbon() -> dict[str, int]:
+    """Discover in-scope Karbon work items and ingest their new documents.
+
+    This is a poll rather than a webhook subscription because Karbon's published events
+    do not include document uploads — see app/services/karbon_sync.py. If the capability
+    probe finds a document webhook after all, this task stays as the reconciliation
+    backstop and the webhook becomes the fast path.
+    """
+    from app.services.karbon_sync import sync_all
+
+    with SessionLocal() as db:
+        return sync_all(db)
+
+
 @celery_app.task(name="worker.tasks.check_karbon_capabilities")
 def check_karbon_capabilities() -> dict[str, object]:
     """Refresh the Karbon capability snapshot and record anything unresolved.

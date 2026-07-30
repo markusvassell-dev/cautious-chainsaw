@@ -12,6 +12,7 @@ from pydantic import BaseModel, ConfigDict, EmailStr, Field
 
 from app.models.document import DocumentKind, DocumentSource
 from app.models.user import Role
+from app.models.work_item import SyncState
 
 # --- Auth -----------------------------------------------------------------
 
@@ -149,6 +150,43 @@ class StorageUsageRead(BaseModel):
     capacity_target: int
     percent_of_target: float
     detail: str = ""
+
+
+# --- Work items -----------------------------------------------------------
+
+
+class WorkItemRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    karbon_key: str
+    title: str
+    client_ref: str
+    client_name: str
+    assignee_email: str
+    karbon_status: str
+    in_scope: bool
+    scope_is_pinned: bool
+    matched_pattern: str
+    sync_state: SyncState
+    last_synced_at: datetime | None
+    last_sync_error: str
+    documents_ingested: int
+    first_seen_at: datetime
+
+
+class WorkItemScopeUpdate(BaseModel):
+    in_scope: bool
+    # Pinning stops the next discovery run from undoing a deliberate decision.
+    pin: bool = True
+
+
+class SyncResult(BaseModel):
+    skipped: int = 0
+    synced: int = 0
+    failed: int = 0
+    documents: int = 0
+    error: str = ""
 
 
 # --- Client requests (missing information, routed via staff) --------------

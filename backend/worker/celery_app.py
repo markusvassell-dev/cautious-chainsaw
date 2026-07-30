@@ -47,5 +47,12 @@ celery_app.conf.update(
             "task": "worker.tasks.dispatch_due_client_requests",
             "schedule": crontab(minute="*/5"),
         },
+        # Document detection is a poll, because Karbon's webhook events do not cover
+        # uploads. Ten minutes balances responsiveness against Karbon's rate limits;
+        # the interval is worth revisiting once the probe reports real limits.
+        "sync-karbon": {
+            "task": "worker.tasks.sync_karbon",
+            "schedule": crontab(minute="*/10"),
+        },
     },
 )

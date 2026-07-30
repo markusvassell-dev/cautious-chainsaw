@@ -8,15 +8,14 @@ from __future__ import annotations
 
 from logging.config import fileConfig
 
-from alembic import context
 from sqlalchemy import engine_from_config, pool
 
+# Importing the models package registers every table on Base.metadata, which is what
+# autogenerate compares against. It is a side-effecting import, not an unused one.
+import app.models  # noqa: F401
+from alembic import context
 from app.config import get_settings
 from app.db import Base
-
-# Importing the models package registers every table on Base.metadata, which is what
-# autogenerate compares against.
-import app.models  # noqa: F401
 
 config = context.config
 if config.config_file_name is not None:

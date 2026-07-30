@@ -36,6 +36,7 @@ class AuditAction(str, enum.Enum):
     # Authentication and account management (Phase 1)
     LOGIN_SUCCEEDED = "login.succeeded"
     LOGIN_FAILED = "login.failed"
+    LOGIN_THROTTLED = "login.throttled"
     LOGOUT = "logout"
     PASSWORD_CHANGED = "password.changed"
     USER_CREATED = "user.created"
@@ -45,6 +46,11 @@ class AuditAction(str, enum.Enum):
     # System (Phase 1)
     WORKER_HEARTBEAT = "worker.heartbeat"
     KARBON_CAPABILITY_PROBE = "karbon.capability_probe"
+
+    # Karbon sync (Phase 2)
+    WORK_ITEM_DISCOVERED = "work_item.discovered"
+    WORK_ITEM_SYNCED = "work_item.synced"
+    WORK_ITEM_SYNC_FAILED = "work_item.sync_failed"
 
     # Documents (Phase 2a)
     DOCUMENT_RECEIVED = "document.received"

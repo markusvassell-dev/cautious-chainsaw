@@ -9,8 +9,9 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
-from app.core.audit import write_audit_event
+from app.core.audit import client_ip, write_audit_event
 from app.core.deps import get_current_session, get_current_user
+from app.core.rate_limit import check_login_allowed
 from app.core.security import (
     SESSION_COOKIE_NAME,
     generate_session_token,
@@ -63,6 +64,27 @@ def login(
 ) -> User:
     settings = get_settings()
     email = payload.email.lower().strip()
+
+    # Checked before any password work, so a throttled attempt costs no bcrypt time.
+    decision = check_login_allowed(db, email=email, ip=client_ip(request))
+    if not decision.allowed:
+        write_audit_event(
+            db,
+            action=AuditAction.LOGIN_THROTTLED,
+            actor_email=email,
+            summary="Login attempt throttled",
+            detail={"reason": decision.reason},
+            request=request,
+            commit=True,
+        )
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            # Same wording as a normal failure, so the throttle does not become an
+            # oracle telling an attacker which accounts exist or are under attack.
+            detail="Too many failed attempts. Please try again later.",
+            headers={"Retry-After": str(decision.retry_after_seconds)},
+        )
+
     user = db.scalar(select(User).where(User.email == email))
 
     # Verify even when the user does not exist, so response timing does not leak
