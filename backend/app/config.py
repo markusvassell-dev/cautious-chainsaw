@@ -8,10 +8,13 @@ the values here are the deployment-level ones that belong to the environment.
 
 from __future__ import annotations
 
+import logging
 from functools import lru_cache
 
-from pydantic import Field, field_validator
+from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+logger = logging.getLogger(__name__)
 
 
 class Settings(BaseSettings):
@@ -37,9 +40,17 @@ class Settings(BaseSettings):
     redis_url: str = "redis://localhost:6379/0"
 
     # --- Karbon -----------------------------------------------------------
+    # Karbon issues two values: an Application ID (register an app in the developer
+    # portal) and an Access Key (Settings > Connected Apps > Manage). Both go on every
+    # request, one as `Authorization: Bearer`, the other as the `AccessKey` header —
+    # but Karbon's own documentation is inconsistent about which is which, so
+    # `karbon_header_mode` lets us settle it empirically instead of guessing.
     karbon_base_url: str = "https://api.karbonhq.com/v3"
-    karbon_bearer_token: str = ""
+    karbon_application_id: str = ""
     karbon_access_key: str = ""
+    # Deprecated alias kept so an already-deployed environment does not break.
+    karbon_bearer_token: str = ""
+    karbon_header_mode: str = "auto"  # auto | app_id_as_bearer | access_key_as_bearer
     karbon_work_item_patterns: list[str] = Field(
         default_factory=lambda: [
             "client-bookkeeping",
@@ -50,6 +61,36 @@ class Settings(BaseSettings):
             "corporate tax bookkeeping",
         ]
     )
+
+    # --- Document storage -------------------------------------------------
+    # `local` writes to a directory (development, or a Railway volume attached to a
+    # single service). `s3` targets any S3-compatible endpoint (Cloudflare R2,
+    # Backblaze B2, AWS S3, MinIO) and is the only option both the API and the worker
+    # can share, because a Railway volume attaches to exactly one service.
+    document_store_backend: str = "local"
+    document_storage_path: str = "./storage/documents"
+    s3_bucket: str = ""
+    s3_endpoint_url: str = ""
+    s3_region: str = "auto"
+    s3_access_key_id: str = ""
+    s3_secret_access_key: str = ""
+
+    max_document_size_mb: int = 50
+    # Capacity target for monitoring, not a hard cap. ~10,000 documents is roughly
+    # 15-25 GB for a typical accounting workload.
+    document_capacity_target: int = 10_000
+
+    # --- Notifications ----------------------------------------------------
+    # The application never emails a client. It emails the responsible employee, who
+    # sends the message on. See app/notifications/guard.py.
+    smtp_host: str = ""
+    smtp_port: int = 587
+    smtp_username: str = ""
+    smtp_password: str = ""
+    smtp_from_address: str = ""
+    smtp_use_tls: bool = True
+    default_staff_email: str = ""
+    missing_info_quiet_period_minutes: int = 30
 
     # --- AI (Phase 4) -----------------------------------------------------
     anthropic_api_key: str = ""
@@ -78,13 +119,36 @@ class Settings(BaseSettings):
                 return value.replace("postgresql://", "postgresql+psycopg://", 1)
         return value
 
+    @model_validator(mode="after")
+    def _accept_deprecated_bearer_token(self) -> Settings:
+        """Let an existing deployment keep working after the credential rename.
+
+        Phase 1 shipped `KARBON_BEARER_TOKEN`. Karbon actually calls the value an
+        Application ID, so that is the name going forward — but silently dropping the
+        old variable would break a running deployment on the next deploy.
+        """
+        if self.karbon_bearer_token and not self.karbon_application_id:
+            object.__setattr__(self, "karbon_application_id", self.karbon_bearer_token)
+            logger.warning(
+                "KARBON_BEARER_TOKEN is deprecated; rename it to KARBON_APPLICATION_ID."
+            )
+        return self
+
     @property
     def is_production(self) -> bool:
         return self.environment.lower() in {"production", "prod"}
 
     @property
     def karbon_configured(self) -> bool:
-        return bool(self.karbon_bearer_token and self.karbon_access_key)
+        return bool(self.karbon_application_id and self.karbon_access_key)
+
+    @property
+    def smtp_configured(self) -> bool:
+        return bool(self.smtp_host and self.smtp_from_address)
+
+    @property
+    def max_document_size_bytes(self) -> int:
+        return self.max_document_size_mb * 1024 * 1024
 
 
 @lru_cache

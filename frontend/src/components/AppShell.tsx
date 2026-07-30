@@ -39,6 +39,7 @@ const NAV: NavSection[] = [
     heading: 'Work',
     items: [
       { label: 'Work items', path: '/work-items' },
+      { label: 'Documents', path: '/documents', minimumRole: 'staff' },
       { label: 'AI bookkeeping runs', path: '/runs' },
       { label: 'Journal entries', path: '/journal-entries' },
       { label: 'Excel outputs', path: '/outputs' },
@@ -47,7 +48,7 @@ const NAV: NavSection[] = [
   {
     heading: 'Queues',
     items: [
-      { label: 'Missing information', path: '/missing-information' },
+      { label: 'Missing information', path: '/missing-information', minimumRole: 'staff' },
       { label: 'Internal flags', path: '/flags' },
       { label: 'Rule manager', path: '/rules' },
     ],

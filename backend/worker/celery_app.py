@@ -41,5 +41,11 @@ celery_app.conf.update(
             "task": "worker.tasks.heartbeat",
             "schedule": crontab(minute="*/15"),
         },
+        # Runs often; the quiet period itself decides what is actually due, so a frequent
+        # tick just keeps the delay close to the configured window rather than adding to it.
+        "dispatch-due-client-requests": {
+            "task": "worker.tasks.dispatch_due_client_requests",
+            "schedule": crontab(minute="*/5"),
+        },
     },
 )

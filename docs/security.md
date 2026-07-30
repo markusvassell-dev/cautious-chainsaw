@@ -61,13 +61,41 @@ means one place where a field can be forgotten and one place where scrubbing hap
 - The API container runs as a non-root user.
 - The frontend sends `noindex, nofollow`.
 
+## The application never contacts a client
+
+Karbon's API cannot send client emails, so missing-information requests go to the
+responsible employee, who emails the client themselves. That makes one invariant
+load-bearing, and it is enforced structurally rather than by convention:
+
+`app/notifications/guard.py` checks every outbound recipient against the `users` table
+and raises `ExternalRecipientBlocked` unless all of them are active internal users. It
+raises rather than filtering, because silently dropping a bad recipient would leave the
+queue claiming a message was delivered. The check runs in `notify_staff` *before* the
+channel loop, so it holds even on an instance with no channel configured — otherwise a
+bad recipient would pass unnoticed until the day someone set up SMTP.
+
+`tests/test_client_requests.py` asserts this directly: a client address, a client address
+mixed in with a valid one, and a deactivated user are all rejected.
+
+## Document handling
+
+- Storage is content-addressed by SHA-256, so the stored object can be verified against
+  the hash recorded in the audit trail.
+- Uploads are size-limited (50 MB default) and MIME-allowlisted; rejections are audited.
+- The local backend resolves every key and refuses anything that escapes the storage
+  root; key segments are sanitised before that as a first layer.
+- Downloads are audited individually (`document.read`).
+- Deletion purges the bytes and keeps a tombstone plus the audit event — spec item 12
+  requires the record of deletion to survive the deletion.
+- Document contents never enter the audit log; only metadata does.
+
 ## What later phases must add
 
 | Phase | Requirement |
 |---|---|
-| 2 | Durable, access-controlled document storage with a retention policy. Virus/malware scanning of client uploads before processing. |
+| 2 | Virus/malware scanning of client uploads before processing. Retention policy for stored documents. |
 | 4 | A decision before any client data reaches the Claude API — see `docs/roadmap.md` open questions. Prompt-injection resistance: documents come from clients and are untrusted input to the model. |
-| 6 | Confirmation that no internal flag content can reach a client email. Spec item 14 is explicit that human flags go only to the internal team. |
+| 6 | Confirmation that no internal flag content reaches the client-ready draft. The guard stops the app contacting a client at all; it does not inspect message *content*, so the composer must stay free of internal detail (there is a test for this today). |
 | 7 | Deletion that genuinely removes raw files and learning examples while retaining the minimal audit record; audit-history export. |
 | Any | Rate limiting on `/api/auth/login`. Not implemented in Phase 1 — the current defence is bcrypt's cost plus the audit record of each failure. Add this before the app is publicly reachable with real accounts. |
 | Any | Optional MFA (spec item 7 lists it as a later addition). |

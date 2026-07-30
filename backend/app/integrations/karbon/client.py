@@ -27,6 +27,21 @@ RETRYABLE_STATUS = {429, 500, 502, 503, 504}
 MAX_ATTEMPTS = 3
 BACKOFF_SECONDS = 1.5
 
+# Header arrangements. Which of Karbon's two credentials belongs in which header is
+# genuinely ambiguous across their documentation, so both are supported.
+AUTO = "auto"
+APP_ID_AS_BEARER = "app_id_as_bearer"
+ACCESS_KEY_AS_BEARER = "access_key_as_bearer"
+
+# Cached result of `auto` resolution, for the lifetime of the process.
+_resolved_mode: str | None = None
+
+
+def reset_header_mode_cache() -> None:
+    """Forget the resolved header mode. Used by tests and by a manual re-check."""
+    global _resolved_mode
+    _resolved_mode = None
+
 
 class KarbonError(RuntimeError):
     """A Karbon call failed in a way the caller needs to handle."""
@@ -72,17 +87,73 @@ class KarbonClient:
     def configured(self) -> bool:
         return self.settings.karbon_configured
 
-    def _headers(self) -> dict[str, str]:
+    def _headers(self, mode: str | None = None) -> dict[str, str]:
+        """Build the auth header pair for the given mode.
+
+        Karbon issues an Application ID and an Access Key, and its documentation is
+        inconsistent about which one belongs in `Authorization: Bearer` and which in
+        `AccessKey`. Rather than guess, `auto` mode tries both and remembers whichever
+        authenticates — see `resolve_header_mode`.
+        """
         if not self.configured:
             raise KarbonNotConfigured(
-                "KARBON_BEARER_TOKEN and KARBON_ACCESS_KEY are not set. "
-                "Set them in the environment before calling Karbon."
+                "KARBON_APPLICATION_ID and KARBON_ACCESS_KEY are not set. "
+                "Get them from the Karbon admin console (register an application for the "
+                "Application ID; Settings > Connected Apps > Manage for the Access Key)."
             )
+        resolved = mode or self.resolve_header_mode()
+        app_id = self.settings.karbon_application_id
+        access_key = self.settings.karbon_access_key
+        bearer, key = (
+            (app_id, access_key) if resolved == APP_ID_AS_BEARER else (access_key, app_id)
+        )
         return {
-            "Authorization": f"Bearer {self.settings.karbon_bearer_token}",
-            "AccessKey": self.settings.karbon_access_key,
+            "Authorization": f"Bearer {bearer}",
+            "AccessKey": key,
             "Accept": "application/json",
         }
+
+    def resolve_header_mode(self) -> str:
+        """Return the header arrangement to use, probing once if it is set to `auto`.
+
+        The result is cached for the process lifetime; without that, `auto` would cost
+        an extra request on every single call.
+        """
+        global _resolved_mode
+
+        configured = (self.settings.karbon_header_mode or AUTO).strip().lower()
+        if configured in (APP_ID_AS_BEARER, ACCESS_KEY_AS_BEARER):
+            return configured
+        if _resolved_mode is not None:
+            return _resolved_mode
+
+        for candidate in (APP_ID_AS_BEARER, ACCESS_KEY_AS_BEARER):
+            if self._authenticates(candidate):
+                logger.info("Karbon authenticated with header mode %r", candidate)
+                _resolved_mode = candidate
+                return candidate
+
+        # Neither worked. Return the first so the caller gets a real API error to look
+        # at rather than a confusing local exception.
+        logger.error(
+            "Neither Karbon header arrangement authenticated. Run "
+            "scripts/karbon_probe.py to see what the API returned."
+        )
+        return APP_ID_AS_BEARER
+
+    def _authenticates(self, mode: str) -> bool:
+        """One cheap read to test a header arrangement."""
+        try:
+            with httpx.Client(timeout=15.0, follow_redirects=True) as client:
+                response = client.get(
+                    f"{self.base_url}/Users",
+                    headers=self._headers(mode=mode),
+                    params={"$top": 1},
+                )
+        except httpx.HTTPError as exc:
+            logger.warning("Karbon auth probe (%s) transport error: %s", mode, exc)
+            return False
+        return response.status_code == 200
 
     def request(
         self,

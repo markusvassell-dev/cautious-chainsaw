@@ -43,6 +43,24 @@ def heartbeat() -> dict[str, str]:
     return {"status": "ok", "at": now.isoformat()}
 
 
+@celery_app.task(name="worker.tasks.dispatch_due_client_requests")
+def dispatch_due_client_requests() -> dict[str, int]:
+    """Send missing-information requests whose quiet period has elapsed.
+
+    Spec item 8: rather than emailing after every upload, requests accumulate for a
+    configurable quiet period and then go out as one message. The recipient is the
+    responsible employee, who forwards it to the client — this system never emails a
+    client directly.
+    """
+    from app.services.client_requests import dispatch_due_requests
+
+    with SessionLocal() as db:
+        sent = dispatch_due_requests(db)
+    if sent:
+        logger.info("Dispatched %d client request(s) to staff", sent)
+    return {"dispatched": sent}
+
+
 @celery_app.task(name="worker.tasks.check_karbon_capabilities")
 def check_karbon_capabilities() -> dict[str, object]:
     """Refresh the Karbon capability snapshot and record anything unresolved.

@@ -213,9 +213,10 @@ def get_capabilities(*, force_refresh: bool = False) -> CapabilitySnapshot:
                     question="Are Karbon credentials configured?",
                     status=NOT_CONFIGURED,
                     detail=(
-                        "KARBON_BEARER_TOKEN and KARBON_ACCESS_KEY are not set. Set them in "
-                        "the environment; get them from the Karbon admin console under "
-                        "Settings > Integrations > API access."
+                        "KARBON_APPLICATION_ID and KARBON_ACCESS_KEY are not set. The "
+                        "Application ID comes from registering an application in the "
+                        "Karbon developer portal; the Access Key from Karbon under "
+                        "Settings > Connected Apps > Manage."
                     ),
                     consequence="No Karbon capability can be confirmed without credentials.",
                 )

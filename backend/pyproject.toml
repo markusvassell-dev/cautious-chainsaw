@@ -24,6 +24,11 @@ dev = [
     "pytest-cov>=6.0",
     "ruff>=0.8",
 ]
+# S3-compatible document storage (Cloudflare R2, Backblaze B2, AWS S3, MinIO).
+# Only needed when DOCUMENT_STORE_BACKEND=s3.
+s3 = [
+    "boto3>=1.35",
+]
 # Phase 4 — the AI bookkeeping engine. Not imported by the Phase 1 skeleton.
 ai = [
     "anthropic>=0.40",

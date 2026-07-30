@@ -91,9 +91,10 @@ export default function KarbonSettings() {
             {!report.configured && (
               <Alert severity="warning">
                 <AlertTitle>Karbon credentials are not configured</AlertTitle>
-                Set <code>KARBON_BEARER_TOKEN</code> and <code>KARBON_ACCESS_KEY</code> in the
-                environment. Get them from the Karbon admin console under Settings &rsaquo;
-                Integrations &rsaquo; API access, then re-check.
+                Set <code>KARBON_APPLICATION_ID</code> and <code>KARBON_ACCESS_KEY</code> in the
+                environment, then re-check. The Application ID comes from registering an
+                application in the Karbon developer portal; the Access Key from Karbon under
+                Settings &rsaquo; Connected Apps &rsaquo; Manage.
               </Alert>
             )}
 

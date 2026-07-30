@@ -29,11 +29,23 @@ REDIS_URL                 ${{Redis.REDIS_URL}}
 SECRET_KEY                <64+ random chars — see below>
 ENVIRONMENT               production
 CORS_ORIGINS              https://<your-frontend-domain>
-KARBON_BEARER_TOKEN       <from the Karbon admin console>
-KARBON_ACCESS_KEY         <from the Karbon admin console>
+KARBON_APPLICATION_ID     <Karbon developer portal — your registered application>
+KARBON_ACCESS_KEY         <Karbon > Settings > Connected Apps > Manage>
+DOCUMENT_STORE_BACKEND    s3
+S3_BUCKET                 <your bucket>
+S3_ENDPOINT_URL           <R2/B2 endpoint; leave blank for AWS S3>
+S3_ACCESS_KEY_ID          <storage credentials>
+S3_SECRET_ACCESS_KEY      <storage credentials>
+SMTP_HOST                 <your mail relay>
+SMTP_FROM_ADDRESS         <address staff notifications come from>
+DEFAULT_STAFF_EMAIL       <who gets unassigned requests>
 BOOTSTRAP_ADMIN_EMAIL     <your email — first login only>
 BOOTSTRAP_ADMIN_PASSWORD  <strong temporary password>
 ```
+
+You do not need to work out which Karbon credential goes in which header —
+`KARBON_HEADER_MODE` defaults to `auto` and the app settles it on first use. Run
+`python scripts/karbon_probe.py` to see the answer and pin it if you prefer.
 
 Generate the secret key with:
 
@@ -110,12 +122,33 @@ Then in the browser:
   again; leaving a valid admin password in the environment is an unnecessary exposure.
 - Create real user accounts with appropriate roles rather than sharing the admin login.
 
+## Document storage — sizing and the volume constraint
+
+The target is **10,000 documents**. For a typical accounting workload (bank statement
+PDFs, scanned receipts, Excel workpapers, prior-year packages) that averages 1–2 MB
+each, so expect **15–25 GB** including generated output packages.
+
+Size is not the hard part. The constraint is that **a Railway volume attaches to exactly
+one service**, and both the API (upload and download) and the worker (processing) need
+document access.
+
+| Option | Works for | Watch out for |
+|---|---|---|
+| **S3-compatible** (`DOCUMENT_STORE_BACKEND=s3`) | Cloudflare R2, Backblaze B2, AWS S3, MinIO. Shared by every service, no ceiling. Roughly $0.15–$0.60/month at 25 GB. | One account signup; client files sit with that provider. |
+| **Railway volume** (`DOCUMENT_STORE_BACKEND=local`) | Everything stays inside Railway. Volumes resize to 1 TB on Pro. | Attaches to one service only — the API would have to proxy every read and write through the worker. |
+
+Either works after Phase 2a; the application depends on the `DocumentStore` interface,
+not on a backend, so switching later is an environment-variable change rather than a
+code change. Decide before real client files land.
+
+Storage headroom is visible in the dashboard (Documents page) and at
+`GET /api/storage/usage`.
+
 ## Notes
 
 - **Migrations** run on API start. For a large migration later, run it manually via
   `railway run alembic upgrade head` before deploying, so the health check does not time out.
 - **Secrets** live only in Railway service variables. Nothing sensitive is committed; `.env`
   is gitignored.
-- **Client documents** (Phase 2 onward) need persistent storage. Railway's ephemeral
-  filesystem is not suitable — attach a volume or use object storage. Decide this before
-  Phase 2 ingests the first real file.
+- **Staff notification** needs SMTP. Without it, missing-information requests still appear
+  in the dashboard queue — they just are not pushed to anyone.

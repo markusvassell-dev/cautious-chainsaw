@@ -46,16 +46,27 @@ class AuditAction(str, enum.Enum):
     WORKER_HEARTBEAT = "worker.heartbeat"
     KARBON_CAPABILITY_PROBE = "karbon.capability_probe"
 
-    # Reserved for later phases so the vocabulary is stable from the start.
+    # Documents (Phase 2a)
     DOCUMENT_RECEIVED = "document.received"
     DOCUMENT_READ = "document.read"
+    DOCUMENT_REJECTED = "document.rejected"
+    DOCUMENT_DELETED = "document.deleted"
+
+    # Client contact via staff (Phase 2a).
+    # Note there is no "client email sent" action: this system never emails a client.
+    # An employee does, and records that they did.
+    CLIENT_REQUEST_DRAFTED = "client_request.drafted"
+    CLIENT_REQUEST_SENT_TO_STAFF = "client_request.sent_to_staff"
+    CLIENT_REQUEST_MARKED_SENT = "client_request.marked_sent_to_client"
+    CLIENT_REQUEST_RESOLVED = "client_request.resolved"
+
+    # Reserved for later phases so the vocabulary is stable from the start.
     AI_RUN_STARTED = "ai.run_started"
     AI_DECISION_RECORDED = "ai.decision_recorded"
     JOURNAL_ENTRY_CREATED = "journal_entry.created"
     OUTPUT_UPLOADED = "output.uploaded"
     FLAG_RAISED = "flag.raised"
     FLAG_RESOLVED = "flag.resolved"
-    CLIENT_EMAIL_SENT = "client_email.sent"
     RULE_PROPOSED = "rule.proposed"
     RULE_APPROVED = "rule.approved"
     OUTPUT_APPROVED = "output.approved"

@@ -33,7 +33,12 @@ Usage
     python scripts/karbon_probe.py --allow-write --work-item-id <KEY>
 
 Credentials come from the environment (or a .env file in the repo root):
-    KARBON_BEARER_TOKEN, KARBON_ACCESS_KEY, KARBON_BASE_URL
+    KARBON_APPLICATION_ID, KARBON_ACCESS_KEY, KARBON_BASE_URL
+
+Karbon issues an Application ID (register an application in the developer portal) and
+an Access Key (Settings > Connected Apps > Manage). Both go on every request, one as
+`Authorization: Bearer` and the other as the `AccessKey` header — but Karbon documents
+this inconsistently, so the probe tries both arrangements and reports which works.
 """
 
 from __future__ import annotations
@@ -57,6 +62,11 @@ except ImportError:  # pragma: no cover - dependency guidance
 
 DEFAULT_BASE_URL = "https://api.karbonhq.com/v3"
 REQUEST_TIMEOUT = 30.0
+
+# Karbon issues two credentials and documents them inconsistently, so the probe tries
+# both arrangements rather than assuming one.
+APP_ID_AS_BEARER = "app_id_as_bearer"
+ACCESS_KEY_AS_BEARER = "access_key_as_bearer"
 
 # Work item title fragments that mark an item as in scope (spec item 4).
 DEFAULT_WORK_ITEM_PATTERNS = [
@@ -142,26 +152,49 @@ def load_dotenv(path: Path) -> None:
 
 
 class KarbonProbeClient:
-    """Thin HTTP wrapper that records every call it makes."""
+    """Thin HTTP wrapper that records every call it makes.
 
-    def __init__(self, base_url: str, bearer_token: str, access_key: str) -> None:
+    Starts with no auth headers set: `probe_auth` works out which of the two credential
+    arrangements Karbon accepts, then calls `use_header_mode` to lock it in for the rest
+    of the run.
+    """
+
+    def __init__(self, base_url: str, application_id: str, access_key: str) -> None:
         self.base_url = base_url.rstrip("/")
+        self.application_id = application_id
+        self.access_key = access_key
+        self.header_mode: str | None = None
         self._client = httpx.Client(
             timeout=REQUEST_TIMEOUT,
-            headers={
-                "Authorization": f"Bearer {bearer_token}",
-                "AccessKey": access_key,
-                "Accept": "application/json",
-            },
+            headers={"Accept": "application/json"},
             follow_redirects=True,
         )
         self.rate_limit_headers: dict[str, str] = {}
+
+    def headers_for(self, mode: str) -> dict[str, str]:
+        bearer, key = (
+            (self.application_id, self.access_key)
+            if mode == APP_ID_AS_BEARER
+            else (self.access_key, self.application_id)
+        )
+        return {"Authorization": f"Bearer {bearer}", "AccessKey": key}
+
+    def use_header_mode(self, mode: str) -> None:
+        """Apply a header arrangement to every subsequent request."""
+        self.header_mode = mode
+        self._client.headers.update(self.headers_for(mode))
 
     def close(self) -> None:
         self._client.close()
 
     def get(self, path: str, **params: Any) -> httpx.Response | None:
         return self._request("GET", path, params=params or None)
+
+    def get_with_headers(
+        self, path: str, headers: dict[str, str], **params: Any
+    ) -> httpx.Response | None:
+        """A GET with an explicit header set, for testing credential arrangements."""
+        return self._request("GET", path, params=params or None, headers=headers)
 
     def post(self, path: str, **kwargs: Any) -> httpx.Response | None:
         return self._request("POST", path, **kwargs)
@@ -236,31 +269,43 @@ def first_present(item: dict[str, Any], *names: str) -> Any:
 
 
 def probe_auth(client: KarbonProbeClient) -> tuple[ProbeResult, bool]:
-    """Confirm the credentials work at all. Everything else depends on this."""
+    """Work out which header arrangement Karbon accepts. Everything else depends on it.
+
+    Karbon issues an Application ID and an Access Key. Its documentation is inconsistent
+    about which one goes in `Authorization: Bearer` and which in the `AccessKey` header,
+    so we try both rather than guess and spend an afternoon reading 401s.
+    """
     result = ProbeResult(
         key="auth",
-        question="Do the supplied credentials authenticate against the Karbon API?",
+        question="Which credential arrangement authenticates against the Karbon API?",
         consequence="Nothing else can be probed until this passes.",
     )
-    for path in ("Users", "WorkItems?$top=1", "Contacts?$top=1"):
-        response = client.get(path)
-        result.add(describe(response, path))
-        if response is None:
-            continue
-        if response.status_code == 200:
+
+    for mode in (APP_ID_AS_BEARER, ACCESS_KEY_AS_BEARER):
+        description = (
+            "Application ID as Bearer, Access Key as AccessKey"
+            if mode == APP_ID_AS_BEARER
+            else "Access Key as Bearer, Application ID as AccessKey"
+        )
+        response = client.get_with_headers("Users", client.headers_for(mode), **{"$top": 1})
+        result.add(f"[{description}] {describe(response, 'Users?$top=1')}")
+
+        if response is not None and response.status_code == 200:
+            client.use_header_mode(mode)
             result.status = SUPPORTED
-            result.detail = f"Authenticated successfully via /{path}."
-            return result, True
-        if response.status_code in (401, 403):
-            result.status = UNSUPPORTED
             result.detail = (
-                f"HTTP {response.status_code} — credentials rejected. Check that "
-                "KARBON_BEARER_TOKEN and KARBON_ACCESS_KEY are both set and that API "
-                "access is enabled for this tenant in the Karbon admin console."
+                f"Authenticated with {description}. "
+                f"Set KARBON_HEADER_MODE={mode} to skip this negotiation at runtime."
             )
-            return result, False
-    result.status = ERROR
-    result.detail = "No candidate endpoint returned 200. See evidence for what each returned."
+            return result, True
+
+    result.status = UNSUPPORTED
+    result.detail = (
+        "Neither arrangement authenticated. Check that KARBON_APPLICATION_ID and "
+        "KARBON_ACCESS_KEY are both correct and that API access is enabled for this "
+        "tenant. The Application ID comes from registering an application in the Karbon "
+        "developer portal; the Access Key from Settings > Connected Apps > Manage."
+    )
     return result, False
 
 
@@ -760,15 +805,22 @@ def main() -> int:
 
     load_dotenv(Path(__file__).resolve().parent.parent / ".env")
 
-    bearer = os.environ.get("KARBON_BEARER_TOKEN", "").strip()
+    # KARBON_BEARER_TOKEN is the pre-rename name, still accepted so an existing .env works.
+    application_id = (
+        os.environ.get("KARBON_APPLICATION_ID", "") or os.environ.get("KARBON_BEARER_TOKEN", "")
+    ).strip()
     access_key = os.environ.get("KARBON_ACCESS_KEY", "").strip()
     base_url = os.environ.get("KARBON_BASE_URL", DEFAULT_BASE_URL).strip()
 
-    if not bearer or not access_key:
+    if not application_id or not access_key:
         print(
-            "KARBON_BEARER_TOKEN and KARBON_ACCESS_KEY must both be set.\n"
+            "KARBON_APPLICATION_ID and KARBON_ACCESS_KEY must both be set.\n"
             "Copy .env.example to .env and fill them in, or export them in your shell.\n"
-            "Get them from the Karbon admin console: Settings > Integrations > API access.",
+            "\n"
+            "  Application ID  register an application in the Karbon developer portal\n"
+            "  Access Key      Karbon > Settings > Connected Apps > Manage\n"
+            "\n"
+            "The probe works out which one belongs in which header for you.",
             file=sys.stderr,
         )
         return 2
@@ -785,7 +837,7 @@ def main() -> int:
         if p.strip()
     ]
 
-    client = KarbonProbeClient(base_url, bearer, access_key)
+    client = KarbonProbeClient(base_url, application_id, access_key)
     results: list[ProbeResult] = []
     try:
         auth_result, authenticated = probe_auth(client)

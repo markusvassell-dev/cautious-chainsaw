@@ -120,7 +120,9 @@ def test_capability_endpoint_degrades_gracefully_without_credentials(
     body = response.json()
     assert body["configured"] is False
     assert body["capabilities"][0]["status"] == "not_configured"
-    assert "admin console" in body["capabilities"][0]["detail"]
+    # The message must say where to get the credentials, not just that they are absent.
+    detail = body["capabilities"][0]["detail"]
+    assert "KARBON_APPLICATION_ID" in detail and "Connected Apps" in detail
 
 
 def test_capability_snapshot_is_cached(monkeypatch: pytest.MonkeyPatch) -> None:

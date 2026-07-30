@@ -34,6 +34,21 @@ The thinnest thing that proves the whole Railway topology runs.
 
 Not included: any AI call, Excel generation, document processing, or client email.
 
+## Phase 2a — storage, credentials, staff-mediated client contact ✅ built
+
+- **Karbon credentials named correctly.** `KARBON_APPLICATION_ID` + `KARBON_ACCESS_KEY`,
+  matching what Karbon actually issues. Which one belongs in which header is ambiguous in
+  Karbon's own documentation, so the app tries both once and remembers — and the probe
+  reports the answer explicitly.
+- **Document storage for ~10,000 documents.** A `DocumentStore` interface with local and
+  S3-compatible backends, content-addressed by SHA-256 so repeat uploads dedupe, with
+  size and MIME guards, streamed reads and writes, and capacity reporting. Deletion purges
+  the bytes and leaves a tombstone plus the audit event (spec item 12).
+- **Staff-mediated client contact.** Karbon cannot email clients, so the app emails the
+  responsible employee with a ready-to-send message and the employee sends it on. A guard
+  makes "never send to a client" structural: every recipient must be an active user of
+  this system, or the send raises.
+
 ## Phase 2 — Karbon sync and the source database
 
 Depends on Phase 0's webhook finding.
@@ -104,12 +119,13 @@ Claude (`claude-opus-5`) via the official `anthropic` SDK.
 
 These need a decision from the firm, not from engineering:
 
-1. **Client email.** If Karbon's API cannot send client emails, spec item 7 (email through
-   Karbon) and item 13 (no external email services) conflict. Either accept a Karbon Note
-   plus Karbon's own notification behaviour, or permit an external provider. Phase 6 is
-   blocked on this.
+1. ~~**Client email.**~~ **Resolved.** The app emails the responsible employee, who sends
+   the message to the client. Built in Phase 2a. No automated message reaches a client.
 2. **AI provider and client data.** Phase 4 sends client financial documents to the Claude
    API. Anthropic does not train on API data, but this should be a deliberate decision
    checked against engagement letters and privacy obligations before Phase 4 starts.
-3. **Document storage.** Phase 2 needs durable storage for client files, with a retention
-   and deletion policy that satisfies Phase 7. Decide before Phase 2.
+3. **Document storage backend.** The interface and both backends are built. Choose
+   S3-compatible or a Railway volume before real client files land — see
+   `docs/deployment.md`.
+4. **SMTP credentials.** Needed before staff notification can actually send. Until then
+   requests queue in the dashboard.

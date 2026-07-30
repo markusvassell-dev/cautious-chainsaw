@@ -83,6 +83,38 @@ export const api = {
     request<T>(path, { method: 'POST', body: body ? JSON.stringify(body) : undefined }),
   patch: <T,>(path: string, body: unknown) =>
     request<T>(path, { method: 'PATCH', body: JSON.stringify(body) }),
+  delete: <T,>(path: string, body?: unknown) =>
+    request<T>(path, { method: 'DELETE', body: body ? JSON.stringify(body) : undefined }),
+
+  /** Multipart upload. The browser sets its own Content-Type boundary, so we must not. */
+  upload: async <T,>(path: string, form: FormData): Promise<T> => {
+    const response = await fetch(`${BASE_URL}${path}`, {
+      method: 'POST',
+      credentials: 'include',
+      body: form,
+    });
+    const text = await response.text();
+    const payload = text ? safeParse(text) : null;
+    if (!response.ok) {
+      throw new ApiError(errorMessage(payload, response.status), response.status);
+    }
+    return payload as T;
+  },
+
+  /** Trigger a browser download for an authenticated endpoint. */
+  download: async (path: string, filename: string): Promise<void> => {
+    const response = await fetch(`${BASE_URL}${path}`, { credentials: 'include' });
+    if (!response.ok) {
+      throw new ApiError(`Download failed (HTTP ${response.status})`, response.status);
+    }
+    const blob = await response.blob();
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement('a');
+    anchor.href = url;
+    anchor.download = filename;
+    anchor.click();
+    URL.revokeObjectURL(url);
+  },
 };
 
 // --- Types mirroring the backend schemas ----------------------------------
@@ -124,6 +156,59 @@ export interface AuditEvent {
   target_id: string;
   summary: string;
   detail: Record<string, unknown>;
+}
+
+export interface Document {
+  id: number;
+  filename: string;
+  content_type: string;
+  size_bytes: number;
+  sha256: string;
+  source: string;
+  kind: string;
+  client_ref: string;
+  work_item_ref: string;
+  tax_year: string;
+  received_at: string;
+  is_deleted: boolean;
+  deleted_at: string | null;
+  deletion_reason: string;
+}
+
+export interface StorageUsage {
+  backend: string;
+  object_count: number;
+  total_bytes: number;
+  total_megabytes: number;
+  live_documents: number;
+  deleted_documents: number;
+  capacity_target: number;
+  percent_of_target: number;
+  detail: string;
+}
+
+export interface MissingItem {
+  description: string;
+  period?: string;
+}
+
+export interface ClientRequest {
+  id: number;
+  client_ref: string;
+  client_name: string;
+  work_item_ref: string;
+  work_item_title: string;
+  status: 'draft' | 'sent_to_staff' | 'marked_sent_to_client' | 'resolved' | 'cancelled';
+  missing_items: MissingItem[];
+  draft_subject: string;
+  draft_body: string;
+  assigned_to_email: string | null;
+  assignment_reason: string;
+  delivered_via: string[];
+  created_at: string;
+  quiet_period_ends_at: string | null;
+  sent_to_staff_at: string | null;
+  marked_sent_at: string | null;
 }
 
 export interface RuntimeSettings {

@@ -4,8 +4,10 @@ import { Navigate, Route, Routes } from 'react-router-dom';
 import AppShell from './components/AppShell';
 import { useAuth } from './auth/AuthContext';
 import AuditHistory from './pages/AuditHistory';
+import Documents from './pages/Documents';
 import KarbonSettings from './pages/KarbonSettings';
 import Login from './pages/Login';
+import MissingInformation from './pages/MissingInformation';
 import Placeholder from './pages/Placeholder';
 import Users from './pages/Users';
 
@@ -35,6 +37,10 @@ export default function App() {
         <Route path="/audit" element={<AuditHistory />} />
         <Route path="/settings/karbon" element={<KarbonSettings />} />
         <Route path="/settings/users" element={<Users />} />
+
+        {/* Built in Phase 2a */}
+        <Route path="/documents" element={<Documents />} />
+        <Route path="/missing-information" element={<MissingInformation />} />
 
         {/* Scheduled for later phases — see docs/roadmap.md */}
         <Route
@@ -93,21 +99,6 @@ export default function App() {
                 'The full workbook: engagement summary, source files, prior-year reference, detail, classifications, journal entries, AI decision log, validation checks',
                 'Download, approve, reject, or re-run',
                 'Upload status back to the Karbon Documents tab',
-              ]}
-            />
-          }
-        />
-        <Route
-          path="/missing-information"
-          element={
-            <Placeholder
-              title="Missing information queue"
-              description="What clients still need to provide."
-              phase="Phase 6 — review modes and queues"
-              delivers={[
-                'Missing documents and information per client, grouped for one clear email',
-                'Configurable quiet period so a client gets one message, not one per upload',
-                'Recipient selection from the Karbon client or work-item contact',
               ]}
             />
           }
