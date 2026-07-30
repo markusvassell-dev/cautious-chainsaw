@@ -1,0 +1,86 @@
+"""FastAPI application entry point.
+
+Route protection is by construction, not by discipline. There are two routers:
+
+* ``public_router`` — the handful of endpoints that must work without a session
+  (health probes and login).
+* every other router — mounted with ``Depends(get_current_user)`` at include time, so a
+  new endpoint is authenticated unless somebody deliberately puts it in the public router.
+
+That ordering matters: spec item 15 requires all API routes to be protected, and a scheme
+where you have to remember to add a dependency eventually meets someone who forgets.
+"""
+
+from __future__ import annotations
+
+import logging
+from contextlib import asynccontextmanager
+
+from fastapi import Depends, FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+
+from app.api import auth, system, users
+from app.config import get_settings
+from app.core.bootstrap import ensure_bootstrap_admin
+from app.core.deps import get_current_user
+from app.db import SessionLocal
+
+settings = get_settings()
+
+logging.basicConfig(
+    level=getattr(logging, settings.log_level.upper(), logging.INFO),
+    format="%(asctime)s %(levelname)-8s %(name)s: %(message)s",
+)
+logger = logging.getLogger(__name__)
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    if settings.is_production and settings.secret_key.startswith("dev-only"):
+        raise RuntimeError(
+            "SECRET_KEY is still the development default in a production environment. "
+            "Set a real value before starting."
+        )
+    with SessionLocal() as db:
+        try:
+            ensure_bootstrap_admin(db)
+        except Exception:  # noqa: BLE001 - never block startup on bootstrap
+            logger.exception("Bootstrap admin creation failed; continuing startup.")
+    yield
+
+
+app = FastAPI(
+    title="Client Bookkeeping Automation",
+    description=(
+        "Automates corporate bookkeeping review, completion, journal-entry preparation "
+        "and document return through Karbon."
+    ),
+    version="0.1.0",
+    lifespan=lifespan,
+)
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=settings.cors_origins,
+    allow_credentials=True,  # required for the session cookie
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+# Public: no session required.
+app.include_router(system.public_router)
+app.include_router(auth.public_router)
+
+# Everything else: authenticated by default.
+protected = [auth.router, users.router, system.router]
+for router in protected:
+    app.include_router(router, dependencies=[Depends(get_current_user)])
+
+
+@app.get("/", tags=["system"])
+def root() -> dict[str, str]:
+    return {
+        "service": "Client Bookkeeping Automation",
+        "version": app.version,
+        "docs": "/docs",
+    }

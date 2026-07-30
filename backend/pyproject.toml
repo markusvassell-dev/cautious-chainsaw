@@ -1,0 +1,57 @@
+[project]
+name = "client-bookkeeping-automation"
+version = "0.1.0"
+description = "Automates corporate bookkeeping review, completion and return through Karbon"
+requires-python = ">=3.11"
+dependencies = [
+    "fastapi>=0.115",
+    "uvicorn[standard]>=0.32",
+    "sqlalchemy>=2.0",
+    "alembic>=1.14",
+    "psycopg[binary]>=3.2",
+    "pydantic[email]>=2.9",
+    "pydantic-settings>=2.6",
+    "python-multipart>=0.0.17",
+    "bcrypt>=4.2",
+    "httpx>=0.27",
+    "celery[redis]>=5.4",
+    "redis>=5.2",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.3",
+    "pytest-cov>=6.0",
+    "ruff>=0.8",
+]
+# Phase 4 — the AI bookkeeping engine. Not imported by the Phase 1 skeleton.
+ai = [
+    "anthropic>=0.40",
+    "openpyxl>=3.1",
+    "pdfplumber>=0.11",
+]
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+packages = ["app", "worker"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+filterwarnings = ["error::DeprecationWarning:app.*"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
+ignore = [
+    # `Depends(...)` / `Query(...)` in a default argument is the FastAPI idiom, not a bug.
+    "B008",
+    # `class Role(str, Enum)` is deliberate: StrEnum changes `str(member)` from
+    # "Role.ADMIN" to "admin", and the codebase uses `.value` explicitly throughout.
+    "UP042",
+]

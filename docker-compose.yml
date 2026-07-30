@@ -1,0 +1,70 @@
+# Local development only. Railway provides PostgreSQL and Redis as managed services.
+#
+#   docker compose up -d db redis     # data stores only; run the app from your shell
+#   docker compose up                 # everything, including api / worker / frontend
+
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: bookkeeping
+      POSTGRES_PASSWORD: bookkeeping
+      POSTGRES_DB: bookkeeping
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U bookkeeping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  api:
+    build: ./backend
+    command: >
+      sh -c "alembic upgrade head &&
+             uvicorn app.main:app --host 0.0.0.0 --port 8000"
+    environment:
+      DATABASE_URL: postgresql+psycopg://bookkeeping:bookkeeping@db:5432/bookkeeping
+      REDIS_URL: redis://redis:6379/0
+      CORS_ORIGINS: http://localhost:5173
+      SECRET_KEY: ${SECRET_KEY:-dev-only-insecure-key-change-me}
+      ENVIRONMENT: development
+      BOOTSTRAP_ADMIN_EMAIL: ${BOOTSTRAP_ADMIN_EMAIL:-}
+      BOOTSTRAP_ADMIN_PASSWORD: ${BOOTSTRAP_ADMIN_PASSWORD:-}
+      KARBON_BEARER_TOKEN: ${KARBON_BEARER_TOKEN:-}
+      KARBON_ACCESS_KEY: ${KARBON_ACCESS_KEY:-}
+    ports:
+      - "8000:8000"
+    depends_on:
+      db: { condition: service_healthy }
+      redis: { condition: service_healthy }
+
+  worker:
+    build: ./backend
+    command: celery -A worker.celery_app worker --beat --loglevel=info
+    environment:
+      DATABASE_URL: postgresql+psycopg://bookkeeping:bookkeeping@db:5432/bookkeeping
+      REDIS_URL: redis://redis:6379/0
+      SECRET_KEY: ${SECRET_KEY:-dev-only-insecure-key-change-me}
+      ENVIRONMENT: development
+      KARBON_BEARER_TOKEN: ${KARBON_BEARER_TOKEN:-}
+      KARBON_ACCESS_KEY: ${KARBON_ACCESS_KEY:-}
+    depends_on:
+      db: { condition: service_healthy }
+      redis: { condition: service_healthy }
+      api: { condition: service_started }
+
+volumes:
+  postgres_data:

@@ -1,0 +1,126 @@
+"""Audit event log.
+
+Spec item 5 requires the dashboard to show what files were received and read, what the
+AI extracted and decided, what was uploaded to Karbon, who changed or approved anything,
+and what was deleted and why. Every one of those is an `AuditEvent` row.
+
+Two rules this table exists to enforce:
+
+* Deletion leaves a trace. Spec item 12 requires that deleting stored work removes the
+  raw files but keeps "a minimal audit record that deletion occurred" — so deletion
+  writes an event here and the event is never itself deleted.
+* The `detail` blob deliberately excludes client financial data (spec item 9: "do not log
+  sensitive client data unnecessarily"). Reference records by id; do not copy their
+  contents into the log.
+"""
+
+from __future__ import annotations
+
+import enum
+from datetime import UTC, datetime
+
+from sqlalchemy import JSON, DateTime, Enum, ForeignKey, Index, String
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+
+from app.db import Base
+from app.models.user import User
+
+
+def utcnow() -> datetime:
+    return datetime.now(UTC)
+
+
+class AuditAction(str, enum.Enum):
+    """Actions worth recording. Extended as later phases add capability."""
+
+    # Authentication and account management (Phase 1)
+    LOGIN_SUCCEEDED = "login.succeeded"
+    LOGIN_FAILED = "login.failed"
+    LOGOUT = "logout"
+    PASSWORD_CHANGED = "password.changed"
+    USER_CREATED = "user.created"
+    USER_UPDATED = "user.updated"
+    USER_DEACTIVATED = "user.deactivated"
+
+    # System (Phase 1)
+    WORKER_HEARTBEAT = "worker.heartbeat"
+    KARBON_CAPABILITY_PROBE = "karbon.capability_probe"
+
+    # Reserved for later phases so the vocabulary is stable from the start.
+    DOCUMENT_RECEIVED = "document.received"
+    DOCUMENT_READ = "document.read"
+    AI_RUN_STARTED = "ai.run_started"
+    AI_DECISION_RECORDED = "ai.decision_recorded"
+    JOURNAL_ENTRY_CREATED = "journal_entry.created"
+    OUTPUT_UPLOADED = "output.uploaded"
+    FLAG_RAISED = "flag.raised"
+    FLAG_RESOLVED = "flag.resolved"
+    CLIENT_EMAIL_SENT = "client_email.sent"
+    RULE_PROPOSED = "rule.proposed"
+    RULE_APPROVED = "rule.approved"
+    OUTPUT_APPROVED = "output.approved"
+    OUTPUT_REJECTED = "output.rejected"
+    DATA_DELETED = "data.deleted"
+
+
+class AuditEvent(Base):
+    __tablename__ = "audit_events"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    occurred_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, index=True, nullable=False
+    )
+    action: Mapped[AuditAction] = mapped_column(
+        Enum(AuditAction, native_enum=False, length=50), index=True, nullable=False
+    )
+
+    # Nullable: system actions (worker heartbeat) and failed logins have no valid actor.
+    actor_id: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), index=True, nullable=True
+    )
+    # Denormalised so the trail survives the user record being removed.
+    actor_email: Mapped[str] = mapped_column(String(320), default="", nullable=False)
+
+    target_type: Mapped[str] = mapped_column(String(60), default="", nullable=False)
+    target_id: Mapped[str] = mapped_column(String(120), default="", nullable=False)
+
+    summary: Mapped[str] = mapped_column(String(500), default="", nullable=False)
+    # Structured context. Must not contain client financial data or secrets.
+    detail: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
+
+    ip_address: Mapped[str] = mapped_column(String(64), default="", nullable=False)
+
+    actor: Mapped[User | None] = relationship()
+
+    def __repr__(self) -> str:  # pragma: no cover - debugging aid
+        return f"<AuditEvent {self.action.value} by {self.actor_email or 'system'}>"
+
+
+Index("ix_audit_events_target", AuditEvent.target_type, AuditEvent.target_id)
+Index("ix_audit_events_action_time", AuditEvent.action, AuditEvent.occurred_at)
+
+
+# Kept for the reviewer's benefit: fields that must never appear in `detail`.
+FORBIDDEN_DETAIL_KEYS = frozenset(
+    {
+        "password",
+        "password_hash",
+        "token",
+        "access_key",
+        "bearer_token",
+        "api_key",
+        "secret",
+        "authorization",
+    }
+)
+
+
+def scrub_detail(detail: dict | None) -> dict:
+    """Drop anything that looks like a credential before it reaches the audit log."""
+    if not detail:
+        return {}
+    return {
+        key: value
+        for key, value in detail.items()
+        if key.lower() not in FORBIDDEN_DETAIL_KEYS
+    }

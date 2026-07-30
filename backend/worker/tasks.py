@@ -1,0 +1,72 @@
+"""Background tasks.
+
+Phase 1 scope only. Each later phase adds tasks here:
+  Phase 2 — poll or receive Karbon document events, ingest files
+  Phase 4 — run the AI bookkeeping engine for a work item
+  Phase 5 — generate the Excel package and run validation
+  Phase 6 — batch missing-information emails after the quiet period
+"""
+
+from __future__ import annotations
+
+import logging
+from datetime import UTC, datetime
+
+from app.core.audit import write_audit_event
+from app.db import SessionLocal
+from app.models.audit import AuditAction
+from worker.celery_app import celery_app
+
+logger = logging.getLogger(__name__)
+
+
+@celery_app.task(name="worker.tasks.heartbeat")
+def heartbeat() -> dict[str, str]:
+    """Prove the worker is alive and can reach the database.
+
+    Writes an audit event so liveness is visible in the same trail as everything else,
+    rather than only in logs that scroll away.
+    """
+    now = datetime.now(UTC)
+    with SessionLocal() as db:
+        write_audit_event(
+            db,
+            action=AuditAction.WORKER_HEARTBEAT,
+            actor_email="system",
+            target_type="worker",
+            target_id="heartbeat",
+            summary="Worker heartbeat",
+            detail={"at": now.isoformat()},
+            commit=True,
+        )
+    logger.info("Heartbeat at %s", now.isoformat())
+    return {"status": "ok", "at": now.isoformat()}
+
+
+@celery_app.task(name="worker.tasks.check_karbon_capabilities")
+def check_karbon_capabilities() -> dict[str, object]:
+    """Refresh the Karbon capability snapshot and record anything unresolved.
+
+    Runs on demand rather than on a schedule. If a capability the app depends on
+    regresses, this puts it in the audit trail instead of surfacing as a mystery failure
+    mid-run.
+    """
+    from app.integrations.karbon import capabilities as karbon_capabilities
+
+    snapshot = karbon_capabilities.get_capabilities(force_refresh=True)
+    with SessionLocal() as db:
+        write_audit_event(
+            db,
+            action=AuditAction.KARBON_CAPABILITY_PROBE,
+            actor_email="system",
+            target_type="integration",
+            target_id="karbon",
+            summary=(
+                f"Karbon capability check: {len(snapshot.blocking)} unresolved"
+                if snapshot.configured
+                else "Karbon capability check skipped: credentials not configured"
+            ),
+            detail={"configured": snapshot.configured, "unresolved": snapshot.blocking},
+            commit=True,
+        )
+    return {"configured": snapshot.configured, "unresolved": snapshot.blocking}
