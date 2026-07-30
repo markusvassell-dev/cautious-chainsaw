@@ -97,19 +97,30 @@ so the response shape is enforced rather than hoped for.
   Approving a run with open blocking flags is refused.
 - AI Bookkeeping Runs, Journal Entries and Internal Flags pages are real
 
-Still to come in Phase 5: the Excel package itself and the upload back to Karbon.
+## Phase 5 — Excel output and validation ✅ built
 
-## Phase 5 — Excel output and validation
+- **The workbook**, all eleven sections from spec item 5 as sheets, with the journal-entry
+  columns the spec names. Amounts are written as numbers with an accounting format, not
+  strings, because an accountant is going to sum that column.
+- **It shows the problems, not only the successes.** Unreadable files, open flags, failed
+  checks and low-confidence decisions all appear — a reviewer's first question is what it
+  could not do, and a workbook that hid that would make the question unanswerable. The
+  engagement summary states plainly whether the package is fit to upload.
+- **One validation gate**, in `app/services/validation.py`, used by the engine and by the
+  packager. It is **recomputed at generation and again at upload**, never read from a
+  stored verdict: flags get resolved and entries reviewed after a run finishes, and a stale
+  answer is wrong in both directions.
+- **Upload is the only thing this system does that a client can see.** It requires a
+  reviewer's approval unless the review mode is auto-upload, refuses while any blocking
+  flag is open, verifies the stored bytes against their recorded hash immediately before
+  sending, happens at most once, and is audited whether it succeeds or fails.
+- Generated Excel Outputs page is real.
 
-- The workbook from spec item 5: engagement summary, source file list, prior-year reference,
-  current-year detail, account classifications, journal entries, missing items, AI decision
-  log, human review notes, validation checks, final summary
-- Journal entry columns: date, account name, account code, debit, credit, description,
-  source document, AI confidence, review status
-- The validation gate from spec item 6 — debits equal credits, required documents present,
-  no blocking unknowns, no unreadable required files, no unresolved flags, entries balance,
-  confidence meets threshold, treatment explainable from prior year/rules/approved mappings
-- Generated Excel Outputs page becomes real
+Karbon's upload endpoint is unverified — the Phase 0 probe deliberately does not test it,
+since verifying it means writing a real file to a real work item. The client tries the
+plausible paths and records `unsupported` as a distinct state from `failed`, so nobody
+spends an afternoon retrying something that was never going to work. Confirm it with
+`python scripts/karbon_probe.py --allow-write --work-item-id <SANDBOX_KEY>`.
 
 ## Phase 6 — review modes, queues, email, rule learning
 

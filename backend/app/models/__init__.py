@@ -8,6 +8,7 @@ from app.models.audit import AuditAction, AuditEvent, scrub_detail
 from app.models.client import Client, ReviewMode
 from app.models.client_request import ClientRequest, ClientRequestStatus
 from app.models.document import Document, DocumentKind, DocumentSource
+from app.models.output import OutputPackage, OutputState, UploadState
 from app.models.prior_year import PackageSource, PriorYearDocument, PriorYearPackage
 from app.models.run import (
     AIDecision,
@@ -40,6 +41,8 @@ __all__ = [
     "FlagStatus",
     "JournalEntry",
     "JournalLine",
+    "OutputPackage",
+    "OutputState",
     "PackageSource",
     "PriorYearDocument",
     "PriorYearPackage",
@@ -49,6 +52,7 @@ __all__ = [
     "Role",
     "RunStatus",
     "SyncState",
+    "UploadState",
     "User",
     "UserSession",
     "WorkItem",

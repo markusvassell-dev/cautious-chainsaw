@@ -652,9 +652,14 @@ def test_the_validation_gate_reports_every_check_not_only_failures(
     outcome = start_run(db, with_documents, model=StubModel())
     checks = outcome.run.validation["checks"]
 
+    # The gate covers every condition core workflow item 6 names.
     names = {check["check"] for check in checks}
     assert "Journal entries balance" in names
-    assert "No unresolved blocking flags" in names
+    assert "Required documents are present" in names
+    assert "All required files were readable" in names
+    assert "No blocking unknown items remain" in names
+    assert "No unresolved human flags" in names
+    assert "Treatment is explainable from the prior year" in names
     assert all("passed" in check and "detail" in check for check in checks)
     assert outcome.run.validation["passed"] is True
 

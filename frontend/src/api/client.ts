@@ -474,3 +474,41 @@ export function formatMoney(value: string): string {
   if (Number.isNaN(numeric) || numeric === 0) return '';
   return numeric.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 }
+
+// --- Phase 5: generated Excel packages ------------------------------------
+
+export type OutputState = 'generated' | 'approved' | 'rejected' | 'superseded';
+export type UploadState = 'not_attempted' | 'uploaded' | 'failed' | 'unsupported';
+
+export interface OutputPackage {
+  id: number;
+  run_id: number;
+  work_item_ref: string;
+  client_ref: string;
+  client_name: string;
+  document_id: number | null;
+  filename: string;
+  size_bytes: number;
+  sha256: string;
+  state: OutputState;
+  validation: RunValidation;
+  validation_passed: boolean;
+  upload_state: UploadState;
+  karbon_document_id: string;
+  upload_error: string;
+  uploaded_at: string | null;
+  uploaded_by_email: string | null;
+  generated_at: string;
+  generated_by_email: string | null;
+  decided_at: string | null;
+  decided_by_email: string | null;
+  decision_note: string;
+  /** Why this cannot go to Karbon right now. Empty means nothing is stopping it. */
+  blocked_reasons: string[];
+}
+
+export function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}

@@ -585,3 +585,71 @@ class EntryReviewRequest(BaseModel):
 class RunDecisionRequest(BaseModel):
     approve: bool
     note: str = Field(default="", max_length=2000)
+
+
+# --- Generated output packages (Phase 5) ----------------------------------
+
+
+class OutputPackageRead(BaseModel):
+    id: int
+    run_id: int
+    work_item_ref: str
+    client_ref: str
+    client_name: str
+    document_id: int | None
+    filename: str
+    size_bytes: int
+    sha256: str
+    state: str
+    validation: dict
+    validation_passed: bool
+    upload_state: str
+    karbon_document_id: str
+    upload_error: str
+    uploaded_at: datetime | None
+    uploaded_by_email: str | None
+    generated_at: datetime
+    generated_by_email: str | None
+    decided_at: datetime | None
+    decided_by_email: str | None
+    decision_note: str
+    # Why this package cannot go to Karbon right now, empty when nothing stops it. Computed
+    # per request rather than stored, because the answer changes as flags are resolved.
+    blocked_reasons: list[str] = Field(default_factory=list)
+
+    @classmethod
+    def from_model(cls, model, blocked_reasons: list[str] | None = None) -> OutputPackageRead:
+        return cls(
+            id=model.id,
+            run_id=model.run_id,
+            work_item_ref=model.work_item_ref,
+            client_ref=model.client_ref,
+            client_name=model.client_name,
+            document_id=model.document_id,
+            filename=model.filename,
+            size_bytes=model.size_bytes,
+            sha256=model.sha256,
+            state=model.state.value,
+            validation=dict(model.validation or {}),
+            validation_passed=model.validation_passed,
+            upload_state=model.upload_state.value,
+            karbon_document_id=model.karbon_document_id,
+            upload_error=model.upload_error,
+            uploaded_at=model.uploaded_at,
+            uploaded_by_email=model.uploaded_by.email if model.uploaded_by else None,
+            generated_at=model.generated_at,
+            generated_by_email=model.generated_by.email if model.generated_by else None,
+            decided_at=model.decided_at,
+            decided_by_email=model.decided_by.email if model.decided_by else None,
+            decision_note=model.decision_note,
+            blocked_reasons=blocked_reasons or [],
+        )
+
+
+class OutputGenerateRequest(BaseModel):
+    run_id: int
+
+
+class OutputDecisionRequest(BaseModel):
+    approve: bool
+    note: str = Field(default="", max_length=2000)

@@ -122,12 +122,34 @@ titles, reasoning, or confidence figures. `tests/test_ai_engine.py` asserts that
 title appears in any client-facing draft, and that the draft contains none of the words
 "confidence", "journal entry", "flag", "AI" or "model".
 
+## Sending a package back to the client's Karbon file
+
+Upload is the only outward-facing action in this application. Everything else — documents,
+runs, decisions, flags — stays inside the firm. Five things guard it:
+
+- **The gate is recomputed at the moment of upload**, not read from the run or from the
+  package's stored verdict. A stale answer is wrong in both directions: it would refuse
+  work already fixed and pass work whose problems appeared after approval. Because the
+  session runs with `expire_on_commit=False`, the gate queries entries and flags rather
+  than reading relationship collections that may have been loaded before the last change.
+- **A reviewer must approve it**, unless the effective review mode is auto-upload — and
+  auto-upload still refuses while any blocking flag is open. A blocking flag overrides the
+  review mode rather than being weighed against it.
+- **The bytes are verified against their recorded SHA-256** immediately before sending.
+  The hash is on the row precisely so it can be checked at the last moment.
+- **Upload happens at most once.** A package already in Karbon is never re-sent.
+- **Both outcomes are audited.** `output.uploaded` and `output.upload_failed` are separate
+  actions, and a tenant with no working upload endpoint is recorded as `unsupported` —
+  a capability fact, not a transient failure to retry.
+
+A reviewer cannot approve a package whose validation currently fails. A gate anyone can
+wave through is decoration.
+
 ## What later phases must add
 
 | Phase | Requirement |
 |---|---|
 | 2 | Virus/malware scanning of client uploads before processing. Retention policy for stored documents. |
-| 5 | The generated Excel package will contain client financial data. It needs the same storage guarantees as source documents, and the Karbon upload path needs its own audit action. |
 | 6 | Rule learning stores human corrections. Those corrections describe client transactions, so a firm-wide rule must not carry one client's detail to another — scope needs enforcing, not just recording. |
 | 7 | Deletion that genuinely removes raw files and learning examples while retaining the minimal audit record; audit-history export. |
 | Any | Optional MFA (spec item 7 lists it as a later addition). |

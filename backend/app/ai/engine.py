@@ -48,6 +48,7 @@ from app.models.user import User
 from app.models.work_item import WorkItem
 from app.services.clients import effective_settings, ensure_client
 from app.services.prior_year import select_baseline
+from app.services.validation import evaluate as evaluate_validation
 
 logger = logging.getLogger(__name__)
 
@@ -387,7 +388,7 @@ def _execute(
     run.model = result.model or run.model
 
     blocking = sum(1 for flag in flags if flag.is_blocking)
-    run.validation = _validate(run, entries, flags, threshold)
+    run.validation = evaluate_validation(run, entries, flags, threshold)
     run.status = _final_status(resolved.review_mode, blocking)
     run.finished_at = datetime.now(UTC)
 
@@ -680,87 +681,6 @@ def _record_missing_information(db: Session, run: BookkeepingRun, payload: dict)
         work_item_title=run.work_item_title,
         missing_items=items,
     )
-
-
-def _validate(
-    run: BookkeepingRun,
-    entries: list[JournalEntry],
-    flags: list[ReviewFlag],
-    threshold: Decimal,
-) -> dict:
-    """The gate from core workflow item 6, evaluated and recorded.
-
-    Every check is reported, passing or failing, so the run page can show the whole gate
-    rather than only what went wrong. A validation record that lists three failures tells
-    you less than one that lists eight checks of which three failed.
-    """
-    unbalanced = [entry for entry in entries if not entry.balances]
-    open_blocking = [flag for flag in flags if flag.is_blocking]
-    unreadable = [flag for flag in flags if flag.kind is FlagKind.UNREADABLE_FILE]
-    unknown = [flag for flag in flags if flag.kind is FlagKind.UNKNOWN_ACCOUNT]
-    below = [entry for entry in entries if entry.confidence < threshold]
-
-    checks = [
-        {
-            "check": "Journal entries balance",
-            "passed": not unbalanced,
-            "detail": (
-                "All entries balance"
-                if not unbalanced
-                else f"{len(unbalanced)} entry/entries do not balance"
-            ),
-        },
-        {
-            "check": "Entries were prepared",
-            "passed": bool(entries),
-            "detail": f"{len(entries)} entry/entries prepared",
-        },
-        {
-            "check": "All required files were readable",
-            "passed": not unreadable,
-            "detail": (
-                "Every document was readable"
-                if not unreadable
-                else f"{len(unreadable)} file(s) could not be read"
-            ),
-        },
-        {
-            "check": "No blocking unknown items remain",
-            "passed": not unknown,
-            "detail": (
-                "No unknown accounts" if not unknown else f"{len(unknown)} unknown account(s)"
-            ),
-        },
-        {
-            "check": "No unresolved blocking flags",
-            "passed": not open_blocking,
-            "detail": (
-                "Nothing blocking"
-                if not open_blocking
-                else f"{len(open_blocking)} blocking flag(s) open"
-            ),
-        },
-        {
-            "check": f"Confidence meets the {threshold} threshold",
-            "passed": not below,
-            "detail": (
-                "All entries meet the threshold"
-                if not below
-                else f"{len(below)} entry/entries below threshold"
-            ),
-        },
-        {
-            "check": "Treatment is explainable from the prior year",
-            "passed": run.prior_year_package_id is not None,
-            "detail": run.baseline_reason,
-        },
-    ]
-
-    return {
-        "checks": checks,
-        "passed": all(check["passed"] for check in checks),
-        "evaluated_at": datetime.now(UTC).isoformat(),
-    }
 
 
 def _final_status(review_mode: ReviewMode, blocking_flags: int) -> RunStatus:

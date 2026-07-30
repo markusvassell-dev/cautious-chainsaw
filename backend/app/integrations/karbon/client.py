@@ -55,6 +55,16 @@ class KarbonNotConfigured(KarbonError):
     """Credentials are missing. Distinct from a failure, because it is a config problem."""
 
 
+class KarbonUploadUnsupported(KarbonError):
+    """This tenant has no working document-upload endpoint.
+
+    Distinct from a failed upload: a failure is worth retrying, an unsupported capability
+    is worth telling somebody about. Phase 0's probe leaves upload untested at runtime
+    because verifying it means writing to a real work item, so this is where the answer
+    actually surfaces.
+    """
+
+
 @dataclass(slots=True)
 class KarbonResponse:
     status_code: int
@@ -257,6 +267,71 @@ class KarbonClient:
             logger.warning("Karbon binary fetch failed: %s", exc)
             return None
         return response.content if response.status_code == 200 else None
+
+    def upload_document(
+        self, work_item_key: str, filename: str, data: bytes, content_type: str
+    ) -> str:
+        """Put a file on a work item's Documents tab. Returns Karbon's document id.
+
+        This is the only call in the application that writes anything a client can see, so
+        it is the one place where being wrong is externally visible. Two consequences.
+
+        **The path is not confirmed.** The Phase 0 probe deliberately does not test upload
+        at runtime — verifying it means writing a real file to a real work item — so the
+        candidates are tried in order and the first that accepts wins. A tenant that
+        rejects all of them raises `KarbonUploadUnsupported`, which callers record as a
+        capability fact rather than as a transient failure to retry forever.
+
+        **A 4xx is not retried.** `request` retries 429 and 5xx, which is right for a read.
+        For a write, retrying a request that may have partially succeeded risks two copies
+        of a bookkeeping package in a client's file, so anything that is not a clean
+        success stops here and is reported.
+        """
+        if not self.configured:
+            raise KarbonNotConfigured("Karbon credentials are not configured.")
+
+        errors: list[str] = []
+        for path in (
+            f"WorkItems/{work_item_key}/Documents",
+            f"WorkItems/{work_item_key}/Attachments",
+        ):
+            try:
+                response = self.request(
+                    "POST",
+                    path,
+                    files={"file": (filename, data, content_type)},
+                    timeout=120.0,
+                )
+            except KarbonError as exc:
+                errors.append(f"{path}: {exc}")
+                continue
+
+            if response.ok:
+                payload = response.payload if isinstance(response.payload, dict) else {}
+                lowered = {str(key).lower(): value for key, value in payload.items()}
+                for candidate in ("documentkey", "id", "documentid", "key"):
+                    value = lowered.get(candidate)
+                    if value:
+                        return str(value)
+                # Accepted, but the tenant did not name the document. The upload happened,
+                # which is what the caller needs to know.
+                return ""
+
+            errors.append(f"{path}: HTTP {response.status_code}")
+            if response.status_code in {401, 403}:
+                # An authorisation problem will not be fixed by trying another path.
+                raise KarbonError(
+                    f"Karbon rejected the upload: HTTP {response.status_code}. "
+                    "The credentials may lack document-write permission.",
+                    status_code=response.status_code,
+                )
+
+        raise KarbonUploadUnsupported(
+            "No Karbon document upload endpoint accepted the file. Tried: "
+            + "; ".join(errors)
+            + ". Confirm the correct path with: python scripts/karbon_probe.py "
+            "--allow-write --work-item-id <SANDBOX_KEY>"
+        )
 
     def matching_work_items(self, patterns: list[str] | None = None) -> list[dict[str, Any]]:
         """Work items whose title contains any configured pattern (spec item 4).

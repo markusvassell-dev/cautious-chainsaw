@@ -9,15 +9,15 @@ prepare journal entries, generates an Excel package, validates it, and — when 
 errors exist and the configured review mode allows it — uploads the completed package back
 to the same Karbon Work item's Documents tab.
 
-> **Build status: Phases 0–4.** Built: the Karbon capability probe; the deployable
+> **Build status: Phases 0–5.** Built: the Karbon capability probe; the deployable
 > skeleton (auth, RBAC, audit log, worker, dashboard); document storage with a 10,000-file
 > capacity target; staff-mediated client contact; Karbon work-item sync and document
-> ingestion; per-client settings; prior-year baseline discovery and pinning; and the AI
-> bookkeeping engine with its decision log, journal entries, internal flag queue and
-> validation gate.
+> ingestion; per-client settings; prior-year baseline discovery and pinning; the AI
+> bookkeeping engine with its decision log, journal entries and internal flag queue; and
+> the completed Excel package with its validation gate and the return to Karbon.
 >
-> Not yet built: the Excel output package and the upload back to Karbon (Phase 5), and
-> rule learning from human corrections (Phase 6). See [`docs/roadmap.md`](docs/roadmap.md).
+> Not yet built: rule learning from human corrections (Phase 6) and the deletion/privacy
+> centre (Phase 7). See [`docs/roadmap.md`](docs/roadmap.md).
 >
 > The engine ships switched off. Without `ANTHROPIC_API_KEY` no client data is sent
 > anywhere and a run refuses to start, saying why — setting that key is a deliberate

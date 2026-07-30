@@ -11,6 +11,7 @@ import JournalEntries from './pages/JournalEntries';
 import KarbonSettings from './pages/KarbonSettings';
 import Login from './pages/Login';
 import MissingInformation from './pages/MissingInformation';
+import Outputs from './pages/Outputs';
 import Placeholder from './pages/Placeholder';
 import Runs from './pages/Runs';
 import Users from './pages/Users';
@@ -53,27 +54,15 @@ export default function App() {
         {/* Built in Phase 3 */}
         <Route path="/settings/clients" element={<ClientSettings />} />
 
+        {/* Built in Phase 5 */}
+        <Route path="/outputs" element={<Outputs />} />
+
         {/* Built in Phase 4 */}
         <Route path="/runs" element={<Runs />} />
         <Route path="/journal-entries" element={<JournalEntries />} />
         <Route path="/flags" element={<Flags />} />
 
         {/* Scheduled for later phases — see docs/roadmap.md */}
-        <Route
-          path="/outputs"
-          element={
-            <Placeholder
-              title="Generated Excel outputs"
-              description="Completed bookkeeping packages and their upload state."
-              phase="Phase 5 — Excel output and validation"
-              delivers={[
-                'The full workbook: engagement summary, source files, prior-year reference, detail, classifications, journal entries, AI decision log, validation checks',
-                'Download, approve, reject, or re-run',
-                'Upload status back to the Karbon Documents tab',
-              ]}
-            />
-          }
-        />
         <Route
           path="/rules"
           element={

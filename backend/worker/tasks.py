@@ -3,7 +3,7 @@
 Phase 1 scope only. Each later phase adds tasks here:
   Phase 2 — poll or receive Karbon document events, ingest files
   Phase 4 — run the AI bookkeeping engine for a work item (built)
-  Phase 5 — generate the Excel package and run validation
+  Phase 5 — generate the Excel package and run validation (built)
   Phase 6 — batch missing-information emails after the quiet period
 """
 
@@ -148,3 +148,36 @@ def discover_prior_year(client_ref: str) -> dict[str, int]:
     with SessionLocal() as db:
         packages = discover_packages(db, client_ref)
         return {"packages": len(packages)}
+
+
+@celery_app.task(name="worker.tasks.package_and_return")
+def package_and_return(run_id: int) -> dict[str, object]:
+    """Generate a finished run's Excel package and upload it if everything allows.
+
+    The auto-upload path and the held-for-review path are the same call with a different
+    answer, so there is one place where "may this go to the client" is decided rather than
+    one per caller.
+    """
+    from app.models.run import BookkeepingRun
+    from app.services.outputs import OutputError, generate_and_maybe_upload
+
+    with SessionLocal() as db:
+        run = db.get(BookkeepingRun, run_id)
+        if run is None:
+            return {"status": "not_found", "run_id": run_id}
+        try:
+            package, reasons = generate_and_maybe_upload(db, run)
+        except OutputError as exc:
+            logger.info("Could not package run %s: %s", run_id, exc)
+            db.rollback()
+            return {"status": "blocked", "reason": str(exc)}
+        db.commit()
+
+        if reasons:
+            logger.info("Package %s held for review: %s", package.id, " ".join(reasons))
+        return {
+            "status": package.upload_state.value,
+            "package_id": package.id,
+            "validation_passed": package.validation_passed,
+            "held_because": reasons,
+        }

@@ -86,12 +86,17 @@ class AuditAction(str, enum.Enum):
     RUN_APPROVED = "run.approved"
     RUN_REJECTED = "run.rejected"
 
-    # Reserved for later phases so the vocabulary is stable from the start.
-    OUTPUT_UPLOADED = "output.uploaded"
-    RULE_PROPOSED = "rule.proposed"
-    RULE_APPROVED = "rule.approved"
+    # Excel output and return to Karbon (Phase 5). OUTPUT_UPLOADED is the only action
+    # in this vocabulary that records something leaving the firm.
+    OUTPUT_GENERATED = "output.generated"
     OUTPUT_APPROVED = "output.approved"
     OUTPUT_REJECTED = "output.rejected"
+    OUTPUT_UPLOADED = "output.uploaded"
+    OUTPUT_UPLOAD_FAILED = "output.upload_failed"
+
+    # Reserved for later phases so the vocabulary is stable from the start.
+    RULE_PROPOSED = "rule.proposed"
+    RULE_APPROVED = "rule.approved"
     DATA_DELETED = "data.deleted"
 
 
