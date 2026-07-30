@@ -92,15 +92,51 @@ class Settings(BaseSettings):
     default_staff_email: str = ""
     missing_info_quiet_period_minutes: int = 30
 
-    # --- AI (Phase 4) -----------------------------------------------------
+    # --- AI bookkeeping engine (Phase 4) ----------------------------------
     anthropic_api_key: str = ""
     ai_model: str = "claude-opus-5"
+    ai_max_output_tokens: int = 16_000
+    # Total characters of document text sent in one prompt. Bounds cost and latency;
+    # documents beyond it are listed but not read, and that omission is recorded on the
+    # run rather than passing silently.
+    ai_max_prompt_chars: int = 400_000
+    ai_timeout_seconds: int = 600
+    # Below this, a decision is flagged for human review (spec safeguard 3). Per-client
+    # overrides live on the `clients` table; this is the firm-wide default.
+    ai_confidence_threshold: float = 0.75
+    # Firm-wide review mode, overridable per client and per work item (spec item 3).
+    default_review_mode: str = "human_review_when_flags"
+
+    # --- Prior-year baseline (Phase 3) ------------------------------------
+    # Titles that mark a *completed prior-year* work item worth mining for a baseline.
+    # Separate from the current-year patterns: "T2" and "corporate tax" belong here
+    # because a finished tax engagement is a good baseline but not a bookkeeping job.
+    prior_year_work_item_patterns: list[str] = Field(
+        default_factory=lambda: [
+            "bookkeeping",
+            "T2",
+            "corporate tax",
+            "year end",
+            "year-end",
+            "financial statements",
+        ]
+    )
+    # Karbon statuses that mean "finished". Matched case-insensitively as substrings.
+    prior_year_completed_statuses: list[str] = Field(
+        default_factory=lambda: ["completed", "complete", "closed", "done", "filed"]
+    )
 
     # --- Bootstrap admin --------------------------------------------------
     bootstrap_admin_email: str = ""
     bootstrap_admin_password: str = ""
 
-    @field_validator("cors_origins", "karbon_work_item_patterns", mode="before")
+    @field_validator(
+        "cors_origins",
+        "karbon_work_item_patterns",
+        "prior_year_work_item_patterns",
+        "prior_year_completed_statuses",
+        mode="before",
+    )
     @classmethod
     def _split_csv(cls, value: object) -> object:
         """Accept comma-separated strings from the environment."""

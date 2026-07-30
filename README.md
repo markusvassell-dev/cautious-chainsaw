@@ -9,10 +9,19 @@ prepare journal entries, generates an Excel package, validates it, and — when 
 errors exist and the configured review mode allows it — uploads the completed package back
 to the same Karbon Work item's Documents tab.
 
-> **Build status: Phase 0 + Phase 1.** The capability probe and the deployable skeleton
-> (auth, RBAC, audit log, worker, dashboard shell) are implemented. The AI bookkeeping
-> engine, Excel generation, and document processing are Phase 2+ and are not built yet.
-> See [`docs/roadmap.md`](docs/roadmap.md).
+> **Build status: Phases 0–4.** Built: the Karbon capability probe; the deployable
+> skeleton (auth, RBAC, audit log, worker, dashboard); document storage with a 10,000-file
+> capacity target; staff-mediated client contact; Karbon work-item sync and document
+> ingestion; per-client settings; prior-year baseline discovery and pinning; and the AI
+> bookkeeping engine with its decision log, journal entries, internal flag queue and
+> validation gate.
+>
+> Not yet built: the Excel output package and the upload back to Karbon (Phase 5), and
+> rule learning from human corrections (Phase 6). See [`docs/roadmap.md`](docs/roadmap.md).
+>
+> The engine ships switched off. Without `ANTHROPIC_API_KEY` no client data is sent
+> anywhere and a run refuses to start, saying why — setting that key is a deliberate
+> decision about client data, not a configuration step.
 
 ## Why Phase 0 exists
 
@@ -84,6 +93,13 @@ python ../scripts/karbon_probe.py --allow-write --work-item-id <SANDBOX_WORK_ITE
 ```bash
 cd backend && pytest
 ```
+
+No test reaches the Claude API. The bookkeeping engine takes a model object and the suite
+passes a stub, so tests are fast, deterministic, free, and never send fixtures to a third
+party. What the engine tests actually check is the handling of *bad* model output —
+unbalanced entries, out-of-range confidence, citations to files that do not exist,
+malformed entry lists — because that is where a bookkeeping system either holds up or
+quietly produces a clean-looking package with a hole in it.
 
 ## Documentation
 

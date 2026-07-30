@@ -16,6 +16,11 @@ dependencies = [
     "httpx>=0.27",
     "celery[redis]>=5.4",
     "redis>=5.2",
+    # Document readers. Not optional: Phase 3 has to read prior-year workpapers to tell
+    # anyone whether a baseline is usable, and that check runs on the client settings page
+    # whether or not the AI engine is switched on.
+    "openpyxl>=3.1",
+    "pdfplumber>=0.11",
 ]
 
 [project.optional-dependencies]
@@ -29,11 +34,10 @@ dev = [
 s3 = [
     "boto3>=1.35",
 ]
-# Phase 4 — the AI bookkeeping engine. Not imported by the Phase 1 skeleton.
+# Phase 4 — the model call itself. Everything except this is core, so an instance without
+# the extra still ingests, reads and reviews documents; it just cannot start a run.
 ai = [
     "anthropic>=0.40",
-    "openpyxl>=3.1",
-    "pdfplumber>=0.11",
 ]
 
 [build-system]

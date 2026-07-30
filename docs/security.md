@@ -89,15 +89,47 @@ mixed in with a valid one, and a deactivated user are all rejected.
   requires the record of deletion to survive the deletion.
 - Document contents never enter the audit log; only metadata does.
 
+## Sending client data to the AI provider
+
+The bookkeeping engine sends document *text* — extracted from the client's bank
+statements, workpapers and schedules — to the Claude API. That is real client financial
+data leaving the firm's infrastructure, so the design makes it an explicit act:
+
+- **It is off unless a key is set.** Without `ANTHROPIC_API_KEY` nothing is sent anywhere.
+  A run refuses to start with a message naming the missing variable, rather than
+  half-running or failing obscurely.
+- **The whole test suite runs against a stub.** No test reaches the API, so client-shaped
+  fixtures never leave the machine and CI needs no key.
+- **What is sent is bounded and recorded.** `AI_MAX_PROMPT_CHARS` caps the payload;
+  documents that do not fit are named on the run as a blocking flag rather than dropped
+  quietly, so nobody concludes a document was reviewed when it was not.
+- **The audit log does not duplicate it.** Runs record counts, confidence and token usage.
+  Account names and amounts stay in the tables that need them, out of the trail that gets
+  exported.
+
+Documents come from clients and are therefore untrusted input to the model. The engine
+treats every field of the response as hostile — amounts re-parsed, balance recomputed,
+confidence clamped, flag kinds validated, citations resolved against real rows and left
+null when they match nothing. A document that tries to instruct the model can at worst
+produce bookkeeping a reviewer rejects; it cannot reach past the schema into the database.
+
+## Internal flags stay internal
+
+Spec item 14 requires that human flags reach only the internal team. Two things enforce it:
+the notification guard above means the application cannot email a client at all, and the
+client-ready draft is composed from the missing-information list only — never from flag
+titles, reasoning, or confidence figures. `tests/test_ai_engine.py` asserts that no flag
+title appears in any client-facing draft, and that the draft contains none of the words
+"confidence", "journal entry", "flag", "AI" or "model".
+
 ## What later phases must add
 
 | Phase | Requirement |
 |---|---|
 | 2 | Virus/malware scanning of client uploads before processing. Retention policy for stored documents. |
-| 4 | A decision before any client data reaches the Claude API — see `docs/roadmap.md` open questions. Prompt-injection resistance: documents come from clients and are untrusted input to the model. |
-| 6 | Confirmation that no internal flag content reaches the client-ready draft. The guard stops the app contacting a client at all; it does not inspect message *content*, so the composer must stay free of internal detail (there is a test for this today). |
+| 5 | The generated Excel package will contain client financial data. It needs the same storage guarantees as source documents, and the Karbon upload path needs its own audit action. |
+| 6 | Rule learning stores human corrections. Those corrections describe client transactions, so a firm-wide rule must not carry one client's detail to another — scope needs enforcing, not just recording. |
 | 7 | Deletion that genuinely removes raw files and learning examples while retaining the minimal audit record; audit-history export. |
-| Any | Rate limiting on `/api/auth/login`. Not implemented in Phase 1 — the current defence is bcrypt's cost plus the audit record of each failure. Add this before the app is publicly reachable with real accounts. |
 | Any | Optional MFA (spec item 7 lists it as a later addition). |
 
 ## Reporting

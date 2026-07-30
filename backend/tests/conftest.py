@@ -38,6 +38,10 @@ os.environ.update(
         "SMTP_HOST": "",
         "SMTP_FROM_ADDRESS": "",
         "DEFAULT_STAFF_EMAIL": "",
+        # No AI key. The engine is exercised with a stub model; a test that reached the
+        # real API would be slow, expensive and non-deterministic, and would send test
+        # fixtures to a third party.
+        "ANTHROPIC_API_KEY": "",
     }
 )
 
@@ -46,6 +50,7 @@ from sqlalchemy.orm import Session  # noqa: E402
 
 from app.core.security import hash_password  # noqa: E402
 from app.db import Base, SessionLocal, engine  # noqa: E402
+from app.extraction import reset_extraction_cache  # noqa: E402
 from app.main import app  # noqa: E402
 from app.models.user import Role, User  # noqa: E402
 from app.storage import reset_document_store  # noqa: E402
@@ -60,6 +65,10 @@ def _fresh_database() -> Iterator[None]:
     document_root = Path(os.environ["DOCUMENT_STORAGE_PATH"])
     shutil.rmtree(document_root, ignore_errors=True)
     reset_document_store()
+    # The extraction cache is keyed by content hash, and two tests can legitimately use
+    # the same bytes for different purposes. Clearing it keeps one test's stub from
+    # answering another test's question.
+    reset_extraction_cache()
 
     Base.metadata.drop_all(bind=engine)
     Base.metadata.create_all(bind=engine)

@@ -30,6 +30,7 @@ from app.integrations.karbon.client import KarbonClient, KarbonError
 from app.models.audit import AuditAction
 from app.models.document import Document, DocumentKind, DocumentSource
 from app.models.work_item import SyncState, WorkItem
+from app.services.clients import ensure_client
 from app.storage import (
     DocumentTooLarge,
     StorageError,
@@ -109,6 +110,9 @@ def discover_work_items(db: Session, client: KarbonClient | None = None) -> dict
                 matched_pattern=matched,
             )
             db.add(work_item)
+            # A client row is created alongside, so per-client settings and prior-year
+            # baselines have somewhere to live without anyone typing the client in first.
+            ensure_client(db, work_item.client_ref, work_item.client_name)
             created += 1
             write_audit_event(
                 db,

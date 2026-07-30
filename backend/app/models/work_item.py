@@ -20,6 +20,7 @@ from sqlalchemy import Boolean, DateTime, Enum, Index, Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db import Base
+from app.models.client import ReviewMode
 
 
 def utcnow() -> datetime:
@@ -51,6 +52,12 @@ class WorkItem(Base):
     in_scope: Mapped[bool] = mapped_column(Boolean, default=True, index=True, nullable=False)
     scope_is_pinned: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     matched_pattern: Mapped[str] = mapped_column(String(120), default="")
+
+    # The most specific level of the review-mode hierarchy (spec item 3: globally, per
+    # client, and per work item). Null means "inherit from the client, then the firm".
+    review_mode: Mapped[ReviewMode | None] = mapped_column(
+        Enum(ReviewMode, native_enum=False, length=30), nullable=True
+    )
 
     sync_state: Mapped[SyncState] = mapped_column(
         Enum(SyncState, native_enum=False, length=20),

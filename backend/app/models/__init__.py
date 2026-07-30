@@ -5,20 +5,49 @@ autogenerate and the test fixtures both rely on.
 """
 
 from app.models.audit import AuditAction, AuditEvent, scrub_detail
+from app.models.client import Client, ReviewMode
 from app.models.client_request import ClientRequest, ClientRequestStatus
 from app.models.document import Document, DocumentKind, DocumentSource
+from app.models.prior_year import PackageSource, PriorYearDocument, PriorYearPackage
+from app.models.run import (
+    AIDecision,
+    BookkeepingRun,
+    DecisionOrigin,
+    FlagKind,
+    FlagStatus,
+    JournalEntry,
+    JournalLine,
+    ReviewFlag,
+    ReviewStatus,
+    RunStatus,
+)
 from app.models.user import Role, User, UserSession
 from app.models.work_item import SyncState, WorkItem
 
 __all__ = [
+    "AIDecision",
     "AuditAction",
     "AuditEvent",
+    "BookkeepingRun",
+    "Client",
     "ClientRequest",
     "ClientRequestStatus",
+    "DecisionOrigin",
     "Document",
     "DocumentKind",
     "DocumentSource",
+    "FlagKind",
+    "FlagStatus",
+    "JournalEntry",
+    "JournalLine",
+    "PackageSource",
+    "PriorYearDocument",
+    "PriorYearPackage",
+    "ReviewFlag",
+    "ReviewMode",
+    "ReviewStatus",
     "Role",
+    "RunStatus",
     "SyncState",
     "User",
     "UserSession",

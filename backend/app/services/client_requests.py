@@ -138,6 +138,18 @@ def compose_staff_email(request: ClientRequest, client_body: str) -> tuple[str, 
     return subject, "\n".join(header + [client_body] + footer)
 
 
+def _refresh_draft(request: ClientRequest) -> None:
+    """Keep the client-ready text in step with the item list.
+
+    The draft is a function of the request's contents, so it is rebuilt whenever those
+    contents change rather than only at send time. Composing it lazily meant a request
+    created by the bookkeeping engine sat in the dashboard with an empty message body
+    until the quiet period elapsed — the staff member reviewing the queue saw a request
+    with nothing in it, which is exactly when they most need to read what it says.
+    """
+    request.draft_subject, request.draft_body = compose_client_message(request)
+
+
 def open_or_extend_request(
     db: Session,
     *,
@@ -181,6 +193,7 @@ def open_or_extend_request(
             existing.quiet_period_ends_at = now + timedelta(
                 minutes=settings.missing_info_quiet_period_minutes
             )
+            _refresh_draft(existing)
         db.flush()
         return existing
 
@@ -195,6 +208,7 @@ def open_or_extend_request(
         assignment_reason=reason,
         quiet_period_ends_at=now + timedelta(minutes=settings.missing_info_quiet_period_minutes),
     )
+    _refresh_draft(request)
     db.add(request)
     db.flush()
 

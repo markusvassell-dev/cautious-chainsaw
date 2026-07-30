@@ -60,28 +60,44 @@ Depends on Phase 0's webhook finding.
 - Source/history tables: what was received, when, from which work item, and its hash
 - Work Items Overview and Work Item Detail pages become real
 
-## Phase 3 — prior-year baseline
+## Phase 3 — prior-year baseline ✅ built
 
-- Upload and auto-discovery of prior-year packages: Excel workpapers, bookkeeping
-  spreadsheets, PDFs, CSVs, prior journal entries, supporting schedules, notes
-- Prior-year retrieval per spec item 5: search the same client's completed prior
-  bookkeeping or T2/corporate-tax work items, take the most recent, allow an admin to pin
-  or override
-- **No trial balance requirement** (spec item 1) — a TB is used if present, never required
-- Client Settings page becomes real
+- **Document reading.** `app/extraction/` turns stored bytes into text the engine can use:
+  Excel via openpyxl (cached formula values, dates as dates), CSV with delimiter sniffing
+  and cp1252 fallback, PDF via pdfplumber, plain text. There is deliberately **no OCR** —
+  a scanned page is reported as unreadable with a reason, because a bookkeeping system
+  that quietly guessed at a source document would be worse than one that asked.
+- **Per-client settings** (`clients` table): country, tax type, client type, bookkeeping
+  workflow, fiscal year end. Review mode and confidence threshold are nullable overrides,
+  so null means "inherit" and changing the firm default actually reaches every client.
+- **Prior-year packages** with auto-discovery per spec item 5: search the same client's
+  *completed* prior bookkeeping or T2/corporate-tax work items, take the most recent, and
+  let an admin pin one. **A pin beats recency, always** — a newly discovered package never
+  silently replaces a deliberate choice.
+- **No trial balance requirement** (spec item 1). Nothing checks for one. What is checked
+  is whether anything in the package is *readable*, and the client settings page says so
+  before a run is committed to a baseline of scans.
+- Client Settings page is real.
 
-## Phase 4 — AI bookkeeping engine
+## Phase 4 — AI bookkeeping engine ✅ built
 
-Claude (`claude-opus-5`) via the official `anthropic` SDK.
+Claude (`claude-opus-5`) via the official `anthropic` SDK, requested through a tool schema
+so the response shape is enforced rather than hoped for.
 
-- Extract account categories, identify recurring patterns, match current-year items to
-  prior-year treatment, classify transactions, prepare journal entries
-- Compare on structure, categories, expected documents, supporting evidence, descriptions
-  and material variances — **not** on exact amounts matching prior year (spec item 9)
-- Every decision recorded with source document, reasoning summary, confidence level, the
-  rule or prior-year source used, and whether it was automatic or human-approved
-- Unknown items do not halt the run; they are flagged and block only final upload
-- AI Bookkeeping Runs and Journal Entries pages become real
+- Account classification, prior-year pattern matching, transaction classification and
+  journal entry preparation, from the baseline plus the current year's documents
+- The system prompt forbids matching prior-year *amounts* (spec item 9) and forbids
+  reaching tax conclusions (safeguard 1)
+- Every decision records source document, reasoning, confidence, the prior-year source or
+  rule used, and whether it was automatic or human-approved
+- **The engine checks the model's work.** Amounts re-parsed into `Decimal`, balance
+  recomputed from the lines rather than believed, confidence clamped, unreadable files
+  flagged whether or not the model noticed
+- Unknown items do not halt the run — they are flagged, and only final upload is blocked.
+  Approving a run with open blocking flags is refused.
+- AI Bookkeeping Runs, Journal Entries and Internal Flags pages are real
+
+Still to come in Phase 5: the Excel package itself and the upload back to Karbon.
 
 ## Phase 5 — Excel output and validation
 
@@ -123,7 +139,9 @@ These need a decision from the firm, not from engineering:
    the message to the client. Built in Phase 2a. No automated message reaches a client.
 2. **AI provider and client data.** Phase 4 sends client financial documents to the Claude
    API. Anthropic does not train on API data, but this should be a deliberate decision
-   checked against engagement letters and privacy obligations before Phase 4 starts.
+   checked against engagement letters and privacy obligations. The engine is built and
+   switched off: without `ANTHROPIC_API_KEY` nothing is sent anywhere, and a run refuses
+   to start with a message saying why. Setting that key is the decision.
 3. **Document storage backend.** The interface and both backends are built. Choose
    S3-compatible or a Railway volume before real client files land — see
    `docs/deployment.md`.

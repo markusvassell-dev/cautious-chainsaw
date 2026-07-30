@@ -2,7 +2,7 @@
 
 Phase 1 scope only. Each later phase adds tasks here:
   Phase 2 — poll or receive Karbon document events, ingest files
-  Phase 4 — run the AI bookkeeping engine for a work item
+  Phase 4 — run the AI bookkeeping engine for a work item (built)
   Phase 5 — generate the Excel package and run validation
   Phase 6 — batch missing-information emails after the quiet period
 """
@@ -103,3 +103,48 @@ def check_karbon_capabilities() -> dict[str, object]:
             commit=True,
         )
     return {"configured": snapshot.configured, "unresolved": snapshot.blocking}
+
+
+@celery_app.task(name="worker.tasks.run_bookkeeping")
+def run_bookkeeping(work_item_id: int) -> dict[str, object]:
+    """Run the AI bookkeeping engine for one work item.
+
+    A run takes minutes and costs money, so it happens here rather than in a request. The
+    task returns a summary; the durable record is the `bookkeeping_runs` row and its audit
+    events, which exist whether or not anyone ever reads this return value.
+    """
+    from app.ai import RunBlocked, start_run
+    from app.ai.provider import AIError
+    from app.models.work_item import WorkItem
+
+    with SessionLocal() as db:
+        work_item = db.get(WorkItem, work_item_id)
+        if work_item is None:
+            return {"status": "not_found", "work_item_id": work_item_id}
+        try:
+            outcome = start_run(db, work_item)
+        except RunBlocked as exc:
+            logger.info("Bookkeeping run blocked for %s: %s", work_item.karbon_key, exc)
+            return {"status": "blocked", "reason": str(exc)}
+        except AIError as exc:
+            logger.error("Bookkeeping run failed for %s: %s", work_item.karbon_key, exc)
+            return {"status": "failed", "reason": str(exc)}
+
+        return {
+            "status": outcome.run.status.value,
+            "run_id": outcome.run.id,
+            "entries": outcome.entries,
+            "decisions": outcome.decisions,
+            "flags": outcome.flags,
+            "blocking_flags": outcome.blocking_flags,
+        }
+
+
+@celery_app.task(name="worker.tasks.discover_prior_year")
+def discover_prior_year(client_ref: str) -> dict[str, int]:
+    """Search Karbon for a client's completed prior-year work items (spec item 5)."""
+    from app.services.prior_year import discover_packages
+
+    with SessionLocal() as db:
+        packages = discover_packages(db, client_ref)
+        return {"packages": len(packages)}

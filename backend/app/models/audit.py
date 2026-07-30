@@ -66,13 +66,28 @@ class AuditAction(str, enum.Enum):
     CLIENT_REQUEST_MARKED_SENT = "client_request.marked_sent_to_client"
     CLIENT_REQUEST_RESOLVED = "client_request.resolved"
 
-    # Reserved for later phases so the vocabulary is stable from the start.
+    # Clients and prior-year baselines (Phase 3)
+    CLIENT_SETTINGS_UPDATED = "client.settings_updated"
+    PRIOR_YEAR_DISCOVERED = "prior_year.discovered"
+    PRIOR_YEAR_PINNED = "prior_year.pinned"
+    PRIOR_YEAR_UNPINNED = "prior_year.unpinned"
+    PRIOR_YEAR_DOCUMENT_ADDED = "prior_year.document_added"
+    PRIOR_YEAR_DOCUMENT_REMOVED = "prior_year.document_removed"
+
+    # AI bookkeeping engine (Phase 4)
     AI_RUN_STARTED = "ai.run_started"
+    AI_RUN_COMPLETED = "ai.run_completed"
+    AI_RUN_FAILED = "ai.run_failed"
     AI_DECISION_RECORDED = "ai.decision_recorded"
     JOURNAL_ENTRY_CREATED = "journal_entry.created"
-    OUTPUT_UPLOADED = "output.uploaded"
+    JOURNAL_ENTRY_REVIEWED = "journal_entry.reviewed"
     FLAG_RAISED = "flag.raised"
     FLAG_RESOLVED = "flag.resolved"
+    RUN_APPROVED = "run.approved"
+    RUN_REJECTED = "run.rejected"
+
+    # Reserved for later phases so the vocabulary is stable from the start.
+    OUTPUT_UPLOADED = "output.uploaded"
     RULE_PROPOSED = "rule.proposed"
     RULE_APPROVED = "rule.approved"
     OUTPUT_APPROVED = "output.approved"

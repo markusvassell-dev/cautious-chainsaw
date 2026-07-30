@@ -21,7 +21,6 @@ from app.models.client_request import ClientRequest, ClientRequestStatus
 from app.models.user import User
 from app.schemas import ClientRequestCreate, ClientRequestRead, MarkSentRequest
 from app.services.client_requests import (
-    compose_client_message,
     dispatch_request,
     open_or_extend_request,
 )
@@ -81,10 +80,8 @@ def create_request(
         assignee_email=payload.assignee_email,
         actor=user,
     )
-    # Show the employee what the client will receive, before anything is sent.
-    subject, body = compose_client_message(client_request)
-    client_request.draft_subject = subject
-    client_request.draft_body = body
+    # The draft is composed by open_or_extend_request, so the employee sees exactly what
+    # the client would receive from the moment the request lands in the queue.
     db.commit()
     return ClientRequestRead.from_model(client_request)
 

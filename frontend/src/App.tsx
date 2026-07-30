@@ -4,11 +4,15 @@ import { Navigate, Route, Routes } from 'react-router-dom';
 import AppShell from './components/AppShell';
 import { useAuth } from './auth/AuthContext';
 import AuditHistory from './pages/AuditHistory';
+import ClientSettings from './pages/ClientSettings';
 import Documents from './pages/Documents';
+import Flags from './pages/Flags';
+import JournalEntries from './pages/JournalEntries';
 import KarbonSettings from './pages/KarbonSettings';
 import Login from './pages/Login';
 import MissingInformation from './pages/MissingInformation';
 import Placeholder from './pages/Placeholder';
+import Runs from './pages/Runs';
 import Users from './pages/Users';
 import WorkItems from './pages/WorkItems';
 
@@ -46,37 +50,15 @@ export default function App() {
         {/* Built in Phase 2 */}
         <Route path="/work-items" element={<WorkItems />} />
 
+        {/* Built in Phase 3 */}
+        <Route path="/settings/clients" element={<ClientSettings />} />
+
+        {/* Built in Phase 4 */}
+        <Route path="/runs" element={<Runs />} />
+        <Route path="/journal-entries" element={<JournalEntries />} />
+        <Route path="/flags" element={<Flags />} />
+
         {/* Scheduled for later phases — see docs/roadmap.md */}
-        <Route
-          path="/runs"
-          element={
-            <Placeholder
-              title="AI bookkeeping runs"
-              description="Each processing run, its inputs, and its decisions."
-              phase="Phase 4 — AI bookkeeping engine"
-              delivers={[
-                'Per-run status, duration, and confidence summary',
-                'Every AI decision with source document, reasoning, and confidence',
-                'Which rule or prior-year treatment was applied, and whether a human approved it',
-              ]}
-            />
-          }
-        />
-        <Route
-          path="/journal-entries"
-          element={
-            <Placeholder
-              title="Journal entries"
-              description="Prepared entries with their supporting evidence."
-              phase="Phase 4 — AI bookkeeping engine"
-              delivers={[
-                'Date, account name and code, debit, credit, description',
-                'Source document, AI confidence, and review status per line',
-                'Debits-equal-credits validation before anything is released',
-              ]}
-            />
-          }
-        />
         <Route
           path="/outputs"
           element={
@@ -88,21 +70,6 @@ export default function App() {
                 'The full workbook: engagement summary, source files, prior-year reference, detail, classifications, journal entries, AI decision log, validation checks',
                 'Download, approve, reject, or re-run',
                 'Upload status back to the Karbon Documents tab',
-              ]}
-            />
-          }
-        />
-        <Route
-          path="/flags"
-          element={
-            <Placeholder
-              title="Internal flag queue"
-              description="Items the AI was unsure about. Internal only — never sent to clients."
-              phase="Phase 6 — review modes and queues"
-              delivers={[
-                'Client, work item, source file, unknown item, AI suggestion and confidence',
-                'Reason for the flag and a suggested action, with a link to the work item',
-                'Reviewer dropdown to classify or correct, feeding the rule-learning system',
               ]}
             />
           }
@@ -133,21 +100,6 @@ export default function App() {
                 'Auto review/upload, human review required, or human review only when flags exist',
                 'Configurable globally, per client, and per work item',
                 'Pause, resume, rerun, force human review, approve, reject, reprocess',
-              ]}
-            />
-          }
-        />
-        <Route
-          path="/settings/clients"
-          element={
-            <Placeholder
-              title="Client settings"
-              description="Per-client configuration and prior-year baselines."
-              phase="Phase 3 — prior-year baseline"
-              delivers={[
-                'Pin or override the prior-year package used as the baseline',
-                'Country, tax type, client type, and bookkeeping workflow',
-                'Per-client review mode and contact selection',
               ]}
             />
           }

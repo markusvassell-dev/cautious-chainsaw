@@ -19,7 +19,16 @@ from contextlib import asynccontextmanager
 from fastapi import Depends, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.api import auth, client_requests, documents, system, users, work_items
+from app.api import (
+    auth,
+    client_requests,
+    clients,
+    documents,
+    runs,
+    system,
+    users,
+    work_items,
+)
 from app.config import get_settings
 from app.core.bootstrap import ensure_bootstrap_admin
 from app.core.deps import get_current_user
@@ -80,6 +89,11 @@ protected = [
     documents.storage_router,
     client_requests.router,
     work_items.router,
+    clients.router,
+    clients.packages_router,
+    runs.router,
+    runs.entries_router,
+    runs.flags_router,
 ]
 for router in protected:
     app.include_router(router, dependencies=[Depends(get_current_user)])

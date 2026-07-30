@@ -1,0 +1,777 @@
+"""The bookkeeping run.
+
+Gather documents, pick a baseline, call the model, then **check its work**. That last
+part is the reason this file is longer than the model call it wraps.
+
+The engine trusts the model to do bookkeeping and trusts nothing about the shape of what
+comes back. Amounts are re-parsed into `Decimal`. Balance is recomputed from the lines
+rather than believed. Confidence is clamped to 0–1. An entry the model called balanced
+and which does not balance raises a flag; a flag the model forgot to raise for its own
+low-confidence entry gets raised here. Spec safeguard 1 says the system must still run
+validation checks, and a validation check that only reports what the model already told
+it is not a check.
+
+**A run never throws away partial work.** Spec item 10: unknown items must not destroy
+the process. If half the entries are fine and one is nonsense, the run finishes with the
+good ones recorded and the bad one flagged. Only *upload* is blocked, and that decision
+lives on the run as `status`, not in an exception.
+"""
+
+from __future__ import annotations
+
+import logging
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from decimal import Decimal, InvalidOperation
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.ai.prompts import RESULT_SCHEMA, SYSTEM_PROMPT, DocumentBrief, build_prompt
+from app.ai.provider import AIError, AINotConfigured, BookkeepingModel, ModelResult, get_model
+from app.core.audit import write_audit_event
+from app.extraction import extract_document
+from app.models.audit import AuditAction
+from app.models.client import Client, ReviewMode
+from app.models.document import Document, DocumentKind
+from app.models.prior_year import PriorYearPackage
+from app.models.run import (
+    AIDecision,
+    BookkeepingRun,
+    FlagKind,
+    JournalEntry,
+    JournalLine,
+    ReviewFlag,
+    RunStatus,
+)
+from app.models.user import User
+from app.models.work_item import WorkItem
+from app.services.clients import effective_settings, ensure_client
+from app.services.prior_year import select_baseline
+
+logger = logging.getLogger(__name__)
+
+# Guard rails on model output. A run that returns ten thousand journal entries is a
+# malfunction, not a thorough analysis, and should not be allowed to fill the database.
+MAX_ENTRIES = 2_000
+MAX_LINES_PER_ENTRY = 200
+MAX_DECISIONS = 2_000
+MAX_FLAGS = 500
+
+# Money is compared to the cent. Anything finer is an artefact of the model writing
+# 1234.5600000000001, not a real half-cent.
+CENT = Decimal("0.01")
+
+
+class RunBlocked(RuntimeError):
+    """The run cannot start. Distinct from a run that started and failed."""
+
+
+@dataclass(slots=True)
+class RunOutcome:
+    run: BookkeepingRun
+    entries: int
+    decisions: int
+    flags: int
+    blocking_flags: int
+
+
+def _to_decimal(value: object, default: str = "0") -> Decimal:
+    """Parse a number from whatever the model produced, without ever raising."""
+    if value is None or value == "":
+        return Decimal(default)
+    try:
+        # str() first: Decimal(float) inherits the float's binary error.
+        parsed = Decimal(str(value).replace(",", "").replace("$", "").strip())
+    except (InvalidOperation, ValueError, TypeError):
+        return Decimal(default)
+    if not parsed.is_finite():
+        return Decimal(default)
+    return parsed
+
+
+def _confidence(value: object) -> Decimal:
+    """Clamp to 0-1. A model that reports 1.4 is reporting nothing useful."""
+    parsed = _to_decimal(value, "0")
+    if parsed < 0:
+        return Decimal("0")
+    if parsed > 1:
+        return Decimal("1")
+    return parsed.quantize(Decimal("0.001"))
+
+
+def _text(payload: dict, key: str, limit: int = 4000) -> str:
+    value = payload.get(key)
+    if value is None:
+        return ""
+    return str(value).strip()[:limit]
+
+
+def _gather_documents(db: Session, work_item: WorkItem) -> list[Document]:
+    return list(
+        db.scalars(
+            select(Document)
+            .where(
+                Document.work_item_ref == work_item.karbon_key,
+                Document.is_deleted.is_(False),
+                Document.kind != DocumentKind.GENERATED_OUTPUT,
+            )
+            .order_by(Document.received_at)
+        )
+    )
+
+
+def _brief(documents: list[Document]) -> list[DocumentBrief]:
+    return [DocumentBrief(document=doc, content=extract_document(doc)) for doc in documents]
+
+
+def _unique_by_document(briefs: list[DocumentBrief]) -> list[DocumentBrief]:
+    """Collapse repeats, keeping order. Two references to one file are still one file."""
+    seen: set[int] = set()
+    unique: list[DocumentBrief] = []
+    for brief in briefs:
+        if brief.document.id in seen:
+            continue
+        seen.add(brief.document.id)
+        unique.append(brief)
+    return unique
+
+
+def _match_document(briefs: list[DocumentBrief], name: str) -> Document | None:
+    """Resolve a filename the model cited back to a real document row.
+
+    Matching is deliberately forgiving — the model may cite "the March statement" or
+    "march.pdf" — but never invents a link: an unmatched citation leaves the id null and
+    keeps the text, so the audit trail says what was claimed without asserting a source
+    that may not exist.
+    """
+    if not name:
+        return None
+    needle = name.strip().lower()
+    for brief in briefs:
+        if brief.document.filename.lower() == needle:
+            return brief.document
+    for brief in briefs:
+        filename = brief.document.filename.lower()
+        if needle in filename or filename in needle:
+            return brief.document
+    return None
+
+
+def start_run(
+    db: Session,
+    work_item: WorkItem,
+    *,
+    triggered_by: User | None = None,
+    model: BookkeepingModel | None = None,
+) -> RunOutcome:
+    """Run the bookkeeping engine for one work item, end to end."""
+    model = model or get_model()
+
+    client = ensure_client(db, work_item.client_ref, work_item.client_name)
+    resolved = effective_settings(db, work_item.client_ref, work_item)
+
+    if resolved.automation_paused:
+        raise RunBlocked(
+            f"Automation is paused for this client. {resolved.paused_reason}".strip()
+        )
+    if not model.configured:
+        raise RunBlocked(
+            "The AI engine is not configured — set ANTHROPIC_API_KEY on the API and "
+            "worker services."
+        )
+
+    package, baseline_reason = select_baseline(db, work_item.client_ref)
+
+    run = BookkeepingRun(
+        work_item_ref=work_item.karbon_key,
+        work_item_title=work_item.title,
+        client_ref=work_item.client_ref,
+        client_name=work_item.client_name,
+        status=RunStatus.RUNNING,
+        prior_year_package_id=package.id if package else None,
+        baseline_reason=baseline_reason,
+        model=model.model_name,
+        confidence_threshold=resolved.confidence_threshold,
+        review_mode=resolved.review_mode.value,
+        triggered_by_id=triggered_by.id if triggered_by else None,
+    )
+    db.add(run)
+    db.flush()
+
+    write_audit_event(
+        db,
+        action=AuditAction.AI_RUN_STARTED,
+        actor=triggered_by,
+        actor_email="system" if triggered_by is None else "",
+        target_type="bookkeeping_run",
+        target_id=run.id,
+        summary=f"Started bookkeeping run for {work_item.title!r}",
+        detail={
+            "work_item_ref": work_item.karbon_key,
+            "baseline": package.label if package else None,
+            "baseline_reason": baseline_reason,
+            "review_mode": resolved.review_mode.value,
+            "model": model.model_name,
+        },
+    )
+    db.commit()
+
+    try:
+        outcome = _execute(db, run, work_item, client, package, resolved, model)
+    except AINotConfigured as exc:
+        _fail(db, run, str(exc))
+        raise RunBlocked(str(exc)) from exc
+    except AIError as exc:
+        _fail(db, run, str(exc))
+        raise
+    except Exception as exc:  # noqa: BLE001 - a failed run must be recorded, not lost
+        logger.exception("Bookkeeping run %d failed", run.id)
+        _fail(db, run, f"{type(exc).__name__}: {exc}")
+        raise
+
+    return outcome
+
+
+def _fail(db: Session, run: BookkeepingRun, message: str) -> None:
+    db.rollback()
+    run = db.merge(run)
+    run.status = RunStatus.FAILED
+    run.error = message[:4000]
+    run.finished_at = datetime.now(UTC)
+    write_audit_event(
+        db,
+        action=AuditAction.AI_RUN_FAILED,
+        actor_email="system",
+        target_type="bookkeeping_run",
+        target_id=run.id,
+        summary=f"Bookkeeping run {run.id} failed",
+        detail={"error": message[:500]},
+    )
+    db.commit()
+
+
+def _execute(
+    db: Session,
+    run: BookkeepingRun,
+    work_item: WorkItem,
+    client: Client | None,
+    package: PriorYearPackage | None,
+    resolved,  # noqa: ANN001 - EffectiveSettings, imported for typing would be circular
+    model: BookkeepingModel,
+) -> RunOutcome:
+    current_documents = _gather_documents(db, work_item)
+    current = _brief(current_documents)
+
+    prior_documents = (
+        [m.document for m in package.documents if m.document and not m.document.is_deleted]
+        if package
+        else []
+    )
+    prior = _brief(prior_documents)
+
+    # One document can legitimately be in both sets — a prior-year schedule re-attached to
+    # this year's work item, say. Counting and flagging must be per document, not per
+    # appearance, or a reviewer gets the same problem listed twice and has to resolve it
+    # twice to clear one file.
+    all_briefs = _unique_by_document(current + prior)
+
+    run.documents_considered = len(current)
+    run.prior_year_documents = len(prior)
+    run.documents_unreadable = sum(1 for brief in all_briefs if not brief.readable)
+
+    prompt, omitted = build_prompt(
+        client_name=work_item.client_name,
+        client_ref=work_item.client_ref,
+        work_item_title=work_item.title,
+        country=client.country if client else "",
+        tax_type=client.tax_type if client else "",
+        bookkeeping_workflow=client.bookkeeping_workflow if client else "",
+        baseline_label=package.label if package else "",
+        baseline_reason=run.baseline_reason,
+        prior_year=prior,
+        current_year=current,
+        confidence_threshold=float(resolved.confidence_threshold),
+    )
+
+    result: ModelResult = model.complete(
+        system=SYSTEM_PROMPT, prompt=prompt, schema=RESULT_SCHEMA
+    )
+
+    flags: list[ReviewFlag] = []
+
+    # Facts we know independently of the model. These flags are raised whether or not it
+    # mentioned them, because "the model didn't notice" is not a reason a reviewer should
+    # never hear about an unreadable file.
+    for brief in all_briefs:
+        if not brief.readable:
+            flags.append(
+                ReviewFlag(
+                    run_id=run.id,
+                    kind=FlagKind.UNREADABLE_FILE,
+                    title=f"Could not read {brief.document.filename}",
+                    detail=brief.content.reason,
+                    suggestion="Open the file by hand, or ask the client to resend it.",
+                    source_document_id=brief.document.id,
+                    source_document_name=brief.document.filename,
+                    is_blocking=True,
+                )
+            )
+
+    for name in omitted:
+        flags.append(
+            ReviewFlag(
+                run_id=run.id,
+                kind=FlagKind.MISSING_DOCUMENT,
+                title=f"{name} was not analysed",
+                detail=(
+                    "The document did not fit within this run's prompt budget, so the "
+                    "analysis did not see it."
+                ),
+                suggestion="Re-run with a larger AI_MAX_PROMPT_CHARS, or review it by hand.",
+                source_document_name=name,
+                is_blocking=True,
+            )
+        )
+
+    if package is None:
+        flags.append(
+            ReviewFlag(
+                run_id=run.id,
+                kind=FlagKind.MISSING_DOCUMENT,
+                title="No prior-year baseline",
+                detail=(
+                    "No prior-year package exists for this client, so the analysis had "
+                    "nothing to compare against."
+                ),
+                suggestion=(
+                    "Upload a prior-year package on the client's settings page, or run "
+                    "prior-year discovery."
+                ),
+                is_blocking=True,
+            )
+        )
+
+    for warning in result.warnings:
+        flags.append(
+            ReviewFlag(
+                run_id=run.id,
+                kind=FlagKind.UNCERTAIN_ENTRY,
+                title="The analysis may be incomplete",
+                detail=warning,
+                suggestion="Review the output for gaps, then re-run if needed.",
+                is_blocking=True,
+            )
+        )
+
+    payload = result.payload
+    threshold = Decimal(str(resolved.confidence_threshold))
+
+    entries = _record_entries(db, run, payload, all_briefs, threshold, flags)
+    decisions = _record_decisions(db, run, payload, all_briefs, threshold, flags)
+    flags.extend(_model_flags(db, run, payload, all_briefs))
+
+    for flag in flags[:MAX_FLAGS]:
+        db.add(flag)
+    db.flush()
+
+    _record_missing_information(db, run, payload)
+
+    confidences = [entry.confidence for entry in entries if entry.confidence is not None]
+    run.average_confidence = (
+        (sum(confidences, Decimal("0")) / len(confidences)).quantize(Decimal("0.001"))
+        if confidences
+        else None
+    )
+    run.summary = _text(payload, "summary", 8000)
+    run.model = result.model or run.model
+
+    blocking = sum(1 for flag in flags if flag.is_blocking)
+    run.validation = _validate(run, entries, flags, threshold)
+    run.status = _final_status(resolved.review_mode, blocking)
+    run.finished_at = datetime.now(UTC)
+
+    write_audit_event(
+        db,
+        action=AuditAction.AI_RUN_COMPLETED,
+        actor_email="system",
+        target_type="bookkeeping_run",
+        target_id=run.id,
+        summary=(
+            f"Bookkeeping run {run.id} finished: {len(entries)} entries, "
+            f"{len(decisions)} decisions, {len(flags)} flags"
+        ),
+        detail={
+            "status": run.status.value,
+            "entries": len(entries),
+            "decisions": len(decisions),
+            "flags": len(flags),
+            "blocking_flags": blocking,
+            "input_tokens": result.input_tokens,
+            "output_tokens": result.output_tokens,
+        },
+    )
+    db.commit()
+
+    return RunOutcome(
+        run=run,
+        entries=len(entries),
+        decisions=len(decisions),
+        flags=len(flags),
+        blocking_flags=blocking,
+    )
+
+
+def _record_entries(
+    db: Session,
+    run: BookkeepingRun,
+    payload: dict,
+    briefs: list[DocumentBrief],
+    threshold: Decimal,
+    flags: list[ReviewFlag],
+) -> list[JournalEntry]:
+    raw_entries = payload.get("journal_entries")
+    if not isinstance(raw_entries, list):
+        return []
+
+    entries: list[JournalEntry] = []
+    for raw in raw_entries[:MAX_ENTRIES]:
+        if not isinstance(raw, dict):
+            continue
+
+        source_name = _text(raw, "source_document", 400)
+        source = _match_document(briefs, source_name)
+        confidence = _confidence(raw.get("confidence"))
+
+        entry = JournalEntry(
+            run_id=run.id,
+            entry_date=_text(raw, "entry_date", 20),
+            memo=_text(raw, "memo"),
+            source_document_id=source.id if source else None,
+            source_document_name=source_name,
+            confidence=confidence,
+        )
+
+        raw_lines = raw.get("lines") if isinstance(raw.get("lines"), list) else []
+        for raw_line in raw_lines[:MAX_LINES_PER_ENTRY]:
+            if not isinstance(raw_line, dict):
+                continue
+            entry.lines.append(
+                JournalLine(
+                    account_name=_text(raw_line, "account_name", 300),
+                    account_code=_text(raw_line, "account_code", 60),
+                    debit=_to_decimal(raw_line.get("debit")).quantize(CENT),
+                    credit=_to_decimal(raw_line.get("credit")).quantize(CENT),
+                    description=_text(raw_line, "description"),
+                )
+            )
+
+        if not entry.lines:
+            continue
+
+        db.add(entry)
+        entries.append(entry)
+
+        # Balance is recomputed here rather than taken on trust.
+        if not entry.balances:
+            flags.append(
+                ReviewFlag(
+                    run_id=run.id,
+                    kind=FlagKind.UNBALANCED_ENTRY,
+                    title=f"Entry does not balance: {entry.memo[:120] or entry.entry_date}",
+                    detail=(
+                        f"Debits total {entry.total_debit}, credits total "
+                        f"{entry.total_credit}. The entry is recorded as prepared so it "
+                        f"can be corrected rather than lost."
+                    ),
+                    suggestion="Correct the entry, or reject it and re-run.",
+                    confidence=confidence,
+                    source_document_id=entry.source_document_id,
+                    source_document_name=entry.source_document_name,
+                    is_blocking=True,
+                )
+            )
+        elif confidence < threshold:
+            flags.append(
+                ReviewFlag(
+                    run_id=run.id,
+                    kind=FlagKind.LOW_CONFIDENCE,
+                    title=f"Low confidence entry: {entry.memo[:120] or entry.entry_date}",
+                    detail=(
+                        f"Confidence {confidence} is below the configured threshold "
+                        f"{threshold}."
+                    ),
+                    suggestion="Confirm the treatment against the source document.",
+                    confidence=confidence,
+                    source_document_id=entry.source_document_id,
+                    source_document_name=entry.source_document_name,
+                    is_blocking=True,
+                )
+            )
+
+    db.flush()
+    for entry in entries:
+        write_audit_event(
+            db,
+            action=AuditAction.JOURNAL_ENTRY_CREATED,
+            actor_email="system",
+            target_type="journal_entry",
+            target_id=entry.id,
+            summary=f"Prepared journal entry {entry.entry_date} for run {run.id}",
+            detail={
+                "run_id": run.id,
+                "lines": len(entry.lines),
+                "balances": entry.balances,
+                "confidence": str(entry.confidence),
+            },
+        )
+    return entries
+
+
+def _record_decisions(
+    db: Session,
+    run: BookkeepingRun,
+    payload: dict,
+    briefs: list[DocumentBrief],
+    threshold: Decimal,
+    flags: list[ReviewFlag],
+) -> list[AIDecision]:
+    decisions: list[AIDecision] = []
+
+    raw_decisions = payload.get("decisions")
+    raw_list = list(raw_decisions) if isinstance(raw_decisions, list) else []
+
+    # Classifications are decisions too — recording them separately would mean half the
+    # reasoning lived somewhere the audit page does not look.
+    raw_classifications = payload.get("account_classifications")
+    if isinstance(raw_classifications, list):
+        for raw in raw_classifications:
+            if not isinstance(raw, dict):
+                continue
+            raw_list.append(
+                {
+                    "subject": f"Account: {raw.get('account_name', '')}",
+                    "decision": raw.get("treatment", ""),
+                    "reasoning": raw.get("category", ""),
+                    "basis": raw.get("basis", ""),
+                    "source_document": raw.get("source_document", ""),
+                    "confidence": raw.get("confidence"),
+                }
+            )
+
+    for raw in raw_list[:MAX_DECISIONS]:
+        if not isinstance(raw, dict):
+            continue
+        source_name = _text(raw, "source_document", 400)
+        source = _match_document(briefs, source_name)
+        confidence = _confidence(raw.get("confidence"))
+
+        decision = AIDecision(
+            run_id=run.id,
+            subject=_text(raw, "subject", 400),
+            decision=_text(raw, "decision"),
+            reasoning=_text(raw, "reasoning"),
+            basis=_text(raw, "basis", 400),
+            source_document_id=source.id if source else None,
+            source_document_name=source_name,
+            confidence=confidence,
+        )
+        db.add(decision)
+        decisions.append(decision)
+
+        if confidence < threshold and decision.subject:
+            flags.append(
+                ReviewFlag(
+                    run_id=run.id,
+                    kind=FlagKind.LOW_CONFIDENCE,
+                    title=f"Low confidence: {decision.subject[:180]}",
+                    detail=(
+                        f"{decision.decision[:400]}\n\nConfidence {confidence} is below "
+                        f"the threshold {threshold}."
+                    ),
+                    suggestion="Confirm or correct this classification.",
+                    confidence=confidence,
+                    source_document_id=decision.source_document_id,
+                    source_document_name=source_name,
+                    # Advisory: a low-confidence classification is worth a look but does
+                    # not by itself mean the package is wrong. Entries are the blocking case.
+                    is_blocking=False,
+                )
+            )
+
+    db.flush()
+    if decisions:
+        write_audit_event(
+            db,
+            action=AuditAction.AI_DECISION_RECORDED,
+            actor_email="system",
+            target_type="bookkeeping_run",
+            target_id=run.id,
+            summary=f"Recorded {len(decisions)} AI decision(s) for run {run.id}",
+            detail={"count": len(decisions)},
+        )
+    return decisions
+
+
+def _model_flags(
+    db: Session, run: BookkeepingRun, payload: dict, briefs: list[DocumentBrief]
+) -> list[ReviewFlag]:
+    raw_flags = payload.get("flags")
+    if not isinstance(raw_flags, list):
+        return []
+
+    flags: list[ReviewFlag] = []
+    for raw in raw_flags[:MAX_FLAGS]:
+        if not isinstance(raw, dict):
+            continue
+        try:
+            kind = FlagKind(str(raw.get("kind", "")).strip().lower())
+        except ValueError:
+            kind = FlagKind.UNCERTAIN_ENTRY
+
+        source_name = _text(raw, "source_document", 400)
+        source = _match_document(briefs, source_name)
+        flags.append(
+            ReviewFlag(
+                run_id=run.id,
+                kind=kind,
+                title=_text(raw, "title", 400) or kind.value.replace("_", " ").capitalize(),
+                detail=_text(raw, "detail"),
+                suggestion=_text(raw, "suggestion"),
+                confidence=_confidence(raw.get("confidence")) if "confidence" in raw else None,
+                source_document_id=source.id if source else None,
+                source_document_name=source_name,
+                is_blocking=bool(raw.get("is_blocking", True)),
+            )
+        )
+    return flags
+
+
+def _record_missing_information(db: Session, run: BookkeepingRun, payload: dict) -> None:
+    """Queue a staff-mediated client request for anything the client still owes.
+
+    Note what this does *not* do: it does not email anyone. It opens a request in the
+    missing-information queue, which a staff member reviews and forwards. The quiet-period
+    batching in `app/services/client_requests.py` collapses several runs' worth of
+    requests into one message (spec item 8).
+    """
+    raw_items = payload.get("missing_information")
+    if not isinstance(raw_items, list) or not raw_items:
+        return
+
+    items = [
+        {
+            "description": str(raw.get("description", "")).strip()[:500],
+            "period": str(raw.get("period", "")).strip()[:60],
+        }
+        for raw in raw_items
+        if isinstance(raw, dict) and str(raw.get("description", "")).strip()
+    ]
+    if not items:
+        return
+
+    from app.services.client_requests import open_or_extend_request
+
+    open_or_extend_request(
+        db,
+        client_ref=run.client_ref,
+        client_name=run.client_name,
+        work_item_ref=run.work_item_ref,
+        work_item_title=run.work_item_title,
+        missing_items=items,
+    )
+
+
+def _validate(
+    run: BookkeepingRun,
+    entries: list[JournalEntry],
+    flags: list[ReviewFlag],
+    threshold: Decimal,
+) -> dict:
+    """The gate from core workflow item 6, evaluated and recorded.
+
+    Every check is reported, passing or failing, so the run page can show the whole gate
+    rather than only what went wrong. A validation record that lists three failures tells
+    you less than one that lists eight checks of which three failed.
+    """
+    unbalanced = [entry for entry in entries if not entry.balances]
+    open_blocking = [flag for flag in flags if flag.is_blocking]
+    unreadable = [flag for flag in flags if flag.kind is FlagKind.UNREADABLE_FILE]
+    unknown = [flag for flag in flags if flag.kind is FlagKind.UNKNOWN_ACCOUNT]
+    below = [entry for entry in entries if entry.confidence < threshold]
+
+    checks = [
+        {
+            "check": "Journal entries balance",
+            "passed": not unbalanced,
+            "detail": (
+                "All entries balance"
+                if not unbalanced
+                else f"{len(unbalanced)} entry/entries do not balance"
+            ),
+        },
+        {
+            "check": "Entries were prepared",
+            "passed": bool(entries),
+            "detail": f"{len(entries)} entry/entries prepared",
+        },
+        {
+            "check": "All required files were readable",
+            "passed": not unreadable,
+            "detail": (
+                "Every document was readable"
+                if not unreadable
+                else f"{len(unreadable)} file(s) could not be read"
+            ),
+        },
+        {
+            "check": "No blocking unknown items remain",
+            "passed": not unknown,
+            "detail": (
+                "No unknown accounts" if not unknown else f"{len(unknown)} unknown account(s)"
+            ),
+        },
+        {
+            "check": "No unresolved blocking flags",
+            "passed": not open_blocking,
+            "detail": (
+                "Nothing blocking"
+                if not open_blocking
+                else f"{len(open_blocking)} blocking flag(s) open"
+            ),
+        },
+        {
+            "check": f"Confidence meets the {threshold} threshold",
+            "passed": not below,
+            "detail": (
+                "All entries meet the threshold"
+                if not below
+                else f"{len(below)} entry/entries below threshold"
+            ),
+        },
+        {
+            "check": "Treatment is explainable from the prior year",
+            "passed": run.prior_year_package_id is not None,
+            "detail": run.baseline_reason,
+        },
+    ]
+
+    return {
+        "checks": checks,
+        "passed": all(check["passed"] for check in checks),
+        "evaluated_at": datetime.now(UTC).isoformat(),
+    }
+
+
+def _final_status(review_mode: ReviewMode, blocking_flags: int) -> RunStatus:
+    """Spec item 3 and item 10, together.
+
+    A blocking flag always means human review, whatever the review mode says. Auto-upload
+    is a statement about clean runs, not permission to upload work the system itself
+    identified as unresolved.
+    """
+    if blocking_flags:
+        return RunStatus.NEEDS_REVIEW
+    if review_mode is ReviewMode.HUMAN_REVIEW_REQUIRED:
+        return RunStatus.NEEDS_REVIEW
+    return RunStatus.READY

@@ -257,3 +257,220 @@ export const ROLE_RANK: Record<Role, number> = {
 export function hasRole(user: User | null, minimum: Role): boolean {
   return user !== null && ROLE_RANK[user.role] >= ROLE_RANK[minimum];
 }
+
+// --- Phase 3: clients and prior-year baselines ----------------------------
+
+export type ReviewMode = 'auto_upload' | 'human_review_required' | 'human_review_when_flags';
+
+export const REVIEW_MODE_LABEL: Record<ReviewMode, string> = {
+  auto_upload: 'Auto review / auto upload',
+  human_review_required: 'Human review required before upload',
+  human_review_when_flags: 'Human review only when flags exist',
+};
+
+export interface ClientSettings {
+  id: number;
+  client_ref: string;
+  name: string;
+  country: string;
+  tax_type: string;
+  client_type: string;
+  bookkeeping_workflow: string;
+  fiscal_year_end: string;
+  review_mode: ReviewMode | null;
+  confidence_threshold: number | null;
+  automation_paused: boolean;
+  pause_reason: string;
+  notes: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface EffectiveSettings {
+  review_mode: ReviewMode;
+  review_mode_source: string;
+  confidence_threshold: number;
+  confidence_threshold_source: string;
+  automation_paused: boolean;
+  paused_reason: string;
+}
+
+export interface PriorYearPackage {
+  id: number;
+  client_ref: string;
+  label: string;
+  tax_year: string;
+  source: 'discovered' | 'manual_upload';
+  source_work_item_ref: string;
+  source_work_item_title: string;
+  is_pinned: boolean;
+  pinned_by_email: string | null;
+  pinned_at: string | null;
+  period_end: string | null;
+  notes: string;
+  created_at: string;
+  document_count: number;
+}
+
+export interface PriorYearDocument {
+  document_id: number;
+  filename: string;
+  content_type: string;
+  size_bytes: number;
+  role: string;
+  readable: boolean;
+  reason: string;
+}
+
+export interface PackageReadiness {
+  document_count: number;
+  readable: number;
+  unreadable: number;
+  usable: boolean;
+  problems: string[];
+}
+
+export interface BaselineSelection {
+  package: PriorYearPackage | null;
+  reason: string;
+  readiness: PackageReadiness | Record<string, never>;
+}
+
+// --- Phase 4: AI bookkeeping runs -----------------------------------------
+
+export type RunStatus = 'queued' | 'running' | 'needs_review' | 'ready' | 'failed' | 'cancelled';
+
+export interface ValidationCheck {
+  check: string;
+  passed: boolean;
+  detail: string;
+}
+
+export interface RunValidation {
+  checks?: ValidationCheck[];
+  passed?: boolean;
+  evaluated_at?: string;
+}
+
+export interface BookkeepingRun {
+  id: number;
+  work_item_ref: string;
+  work_item_title: string;
+  client_ref: string;
+  client_name: string;
+  status: RunStatus;
+  prior_year_package_id: number | null;
+  baseline_reason: string;
+  documents_considered: number;
+  documents_unreadable: number;
+  prior_year_documents: number;
+  model: string;
+  confidence_threshold: string | null;
+  average_confidence: string | null;
+  review_mode: string;
+  validation: RunValidation;
+  summary: string;
+  error: string;
+  started_at: string;
+  finished_at: string | null;
+  duration_seconds: number | null;
+  triggered_by_email: string | null;
+  approved_by_email: string | null;
+  approved_at: string | null;
+  entry_count: number;
+  decision_count: number;
+  open_flag_count: number;
+  blocking_flag_count: number;
+}
+
+export interface JournalLine {
+  id: number;
+  account_name: string;
+  account_code: string;
+  debit: string;
+  credit: string;
+  description: string;
+}
+
+export interface JournalEntry {
+  id: number;
+  run_id: number;
+  entry_date: string;
+  memo: string;
+  source_document_id: number | null;
+  source_document_name: string;
+  confidence: string;
+  review_status: 'pending' | 'approved' | 'rejected';
+  review_note: string;
+  reviewed_at: string | null;
+  lines: JournalLine[];
+  total_debit: string;
+  total_credit: string;
+  balances: boolean;
+}
+
+export interface AIDecision {
+  id: number;
+  run_id: number;
+  subject: string;
+  decision: string;
+  reasoning: string;
+  basis: string;
+  source_document_id: number | null;
+  source_document_name: string;
+  confidence: string;
+  origin: 'automatic' | 'human_approved' | 'human_corrected';
+  reviewed_at: string | null;
+}
+
+export type FlagKind =
+  | 'missing_document'
+  | 'unreadable_file'
+  | 'unknown_account'
+  | 'uncertain_entry'
+  | 'unbalanced_entry'
+  | 'low_confidence'
+  | 'prior_year_variance';
+
+export const FLAG_LABEL: Record<FlagKind, string> = {
+  missing_document: 'Missing document',
+  unreadable_file: 'Unreadable file',
+  unknown_account: 'Unknown account',
+  uncertain_entry: 'Uncertain entry',
+  unbalanced_entry: 'Entry does not balance',
+  low_confidence: 'Low confidence',
+  prior_year_variance: 'Prior-year variance',
+};
+
+export interface ReviewFlag {
+  id: number;
+  run_id: number;
+  kind: FlagKind;
+  status: 'open' | 'resolved' | 'dismissed';
+  is_blocking: boolean;
+  title: string;
+  detail: string;
+  suggestion: string;
+  confidence: string | null;
+  source_document_id: number | null;
+  source_document_name: string;
+  resolution: string;
+  resolved_by_email: string | null;
+  resolved_at: string | null;
+  created_at: string;
+}
+
+/** Formats a 0-1 confidence as a percentage, tolerating the backend's string decimals. */
+export function formatConfidence(value: string | number | null): string {
+  if (value === null || value === '') return '—';
+  const numeric = typeof value === 'string' ? Number.parseFloat(value) : value;
+  if (Number.isNaN(numeric)) return '—';
+  return `${Math.round(numeric * 100)}%`;
+}
+
+/** Money arrives as a decimal string so it never passes through a float. */
+export function formatMoney(value: string): string {
+  const numeric = Number.parseFloat(value);
+  if (Number.isNaN(numeric) || numeric === 0) return '';
+  return numeric.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}

@@ -7,9 +7,11 @@ back. The only place a password appears is as write-only input.
 from __future__ import annotations
 
 from datetime import datetime
+from decimal import Decimal
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field
 
+from app.models.client import ReviewMode
 from app.models.document import DocumentKind, DocumentSource
 from app.models.user import Role
 from app.models.work_item import SyncState
@@ -254,3 +256,332 @@ class ClientRequestRead(BaseModel):
             sent_to_staff_at=model.sent_to_staff_at,
             marked_sent_at=model.marked_sent_at,
         )
+
+
+# --- Clients (Phase 3) ----------------------------------------------------
+
+
+class ClientRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    client_ref: str
+    name: str
+    country: str
+    tax_type: str
+    client_type: str
+    bookkeeping_workflow: str
+    fiscal_year_end: str
+    review_mode: ReviewMode | None
+    confidence_threshold: float | None
+    automation_paused: bool
+    pause_reason: str
+    notes: str
+    created_at: datetime
+    updated_at: datetime
+
+
+class ClientUpdate(BaseModel):
+    """Every field optional, and null means "inherit".
+
+    `exclude_unset` at the call site distinguishes "not supplied" from "explicitly cleared",
+    which is the whole point of an override that can be removed.
+    """
+
+    name: str | None = Field(default=None, max_length=300)
+    country: str | None = Field(default=None, max_length=2)
+    tax_type: str | None = Field(default=None, max_length=60)
+    client_type: str | None = Field(default=None, max_length=60)
+    bookkeeping_workflow: str | None = Field(default=None, max_length=80)
+    fiscal_year_end: str | None = Field(default=None, max_length=5)
+    review_mode: ReviewMode | None = None
+    confidence_threshold: float | None = Field(default=None, ge=0, le=1)
+    automation_paused: bool | None = None
+    pause_reason: str | None = Field(default=None, max_length=1000)
+    notes: str | None = Field(default=None, max_length=5000)
+
+
+class EffectiveSettingsRead(BaseModel):
+    """Resolved settings, with the source of each value.
+
+    The source strings exist so the UI can explain *why* a value is what it is, rather
+    than showing a number nobody can trace.
+    """
+
+    review_mode: ReviewMode
+    review_mode_source: str
+    confidence_threshold: float
+    confidence_threshold_source: str
+    automation_paused: bool
+    paused_reason: str
+
+
+class PriorYearDocumentRead(BaseModel):
+    document_id: int
+    filename: str
+    content_type: str
+    size_bytes: int
+    role: str
+    readable: bool
+    reason: str
+
+
+class PriorYearPackageRead(BaseModel):
+    id: int
+    client_ref: str
+    label: str
+    tax_year: str
+    source: str
+    source_work_item_ref: str
+    source_work_item_title: str
+    is_pinned: bool
+    pinned_by_email: str | None
+    pinned_at: datetime | None
+    period_end: datetime | None
+    notes: str
+    created_at: datetime
+    document_count: int
+
+    @classmethod
+    def from_model(cls, model) -> PriorYearPackageRead:
+        return cls(
+            id=model.id,
+            client_ref=model.client_ref,
+            label=model.label,
+            tax_year=model.tax_year,
+            source=model.source.value,
+            source_work_item_ref=model.source_work_item_ref,
+            source_work_item_title=model.source_work_item_title,
+            is_pinned=model.is_pinned,
+            pinned_by_email=model.pinned_by.email if model.pinned_by else None,
+            pinned_at=model.pinned_at,
+            period_end=model.period_end,
+            notes=model.notes,
+            created_at=model.created_at,
+            document_count=len(model.documents),
+        )
+
+
+class PriorYearPackageCreate(BaseModel):
+    client_ref: str = Field(min_length=1, max_length=120)
+    label: str = Field(default="", max_length=300)
+    tax_year: str = Field(default="", max_length=20)
+    notes: str = Field(default="", max_length=5000)
+    document_ids: list[int] = Field(default_factory=list)
+
+
+class PriorYearPinRequest(BaseModel):
+    pinned: bool = True
+
+
+class PriorYearDocumentsRequest(BaseModel):
+    document_ids: list[int] = Field(min_length=1)
+    role: str = Field(default="", max_length=60)
+
+
+class BaselineSelection(BaseModel):
+    package: PriorYearPackageRead | None
+    reason: str
+    readiness: dict
+
+
+# --- AI bookkeeping runs (Phase 4) ----------------------------------------
+
+
+class JournalLineRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    account_name: str
+    account_code: str
+    debit: Decimal
+    credit: Decimal
+    description: str
+
+
+class JournalEntryRead(BaseModel):
+    id: int
+    run_id: int
+    entry_date: str
+    memo: str
+    source_document_id: int | None
+    source_document_name: str
+    confidence: Decimal
+    review_status: str
+    review_note: str
+    reviewed_at: datetime | None
+    lines: list[JournalLineRead]
+    total_debit: Decimal
+    total_credit: Decimal
+    balances: bool
+
+    @classmethod
+    def from_model(cls, model) -> JournalEntryRead:
+        return cls(
+            id=model.id,
+            run_id=model.run_id,
+            entry_date=model.entry_date,
+            memo=model.memo,
+            source_document_id=model.source_document_id,
+            source_document_name=model.source_document_name,
+            confidence=model.confidence,
+            review_status=model.review_status.value,
+            review_note=model.review_note,
+            reviewed_at=model.reviewed_at,
+            lines=[JournalLineRead.model_validate(line) for line in model.lines],
+            total_debit=model.total_debit,
+            total_credit=model.total_credit,
+            balances=model.balances,
+        )
+
+
+class AIDecisionRead(BaseModel):
+    id: int
+    run_id: int
+    subject: str
+    decision: str
+    reasoning: str
+    basis: str
+    source_document_id: int | None
+    source_document_name: str
+    confidence: Decimal
+    origin: str
+    reviewed_at: datetime | None
+
+    @classmethod
+    def from_model(cls, model) -> AIDecisionRead:
+        return cls(
+            id=model.id,
+            run_id=model.run_id,
+            subject=model.subject,
+            decision=model.decision,
+            reasoning=model.reasoning,
+            basis=model.basis,
+            source_document_id=model.source_document_id,
+            source_document_name=model.source_document_name,
+            confidence=model.confidence,
+            origin=model.origin.value,
+            reviewed_at=model.reviewed_at,
+        )
+
+
+class ReviewFlagRead(BaseModel):
+    id: int
+    run_id: int
+    kind: str
+    status: str
+    is_blocking: bool
+    title: str
+    detail: str
+    suggestion: str
+    confidence: Decimal | None
+    source_document_id: int | None
+    source_document_name: str
+    resolution: str
+    resolved_by_email: str | None
+    resolved_at: datetime | None
+    created_at: datetime
+
+    @classmethod
+    def from_model(cls, model) -> ReviewFlagRead:
+        return cls(
+            id=model.id,
+            run_id=model.run_id,
+            kind=model.kind.value,
+            status=model.status.value,
+            is_blocking=model.is_blocking,
+            title=model.title,
+            detail=model.detail,
+            suggestion=model.suggestion,
+            confidence=model.confidence,
+            source_document_id=model.source_document_id,
+            source_document_name=model.source_document_name,
+            resolution=model.resolution,
+            resolved_by_email=model.resolved_by.email if model.resolved_by else None,
+            resolved_at=model.resolved_at,
+            created_at=model.created_at,
+        )
+
+
+class RunRead(BaseModel):
+    id: int
+    work_item_ref: str
+    work_item_title: str
+    client_ref: str
+    client_name: str
+    status: str
+    prior_year_package_id: int | None
+    baseline_reason: str
+    documents_considered: int
+    documents_unreadable: int
+    prior_year_documents: int
+    model: str
+    confidence_threshold: Decimal | None
+    average_confidence: Decimal | None
+    review_mode: str
+    validation: dict
+    summary: str
+    error: str
+    started_at: datetime
+    finished_at: datetime | None
+    duration_seconds: float | None
+    triggered_by_email: str | None
+    approved_by_email: str | None
+    approved_at: datetime | None
+    entry_count: int
+    decision_count: int
+    open_flag_count: int
+    blocking_flag_count: int
+
+    @classmethod
+    def from_model(cls, model) -> RunRead:
+        open_flags = [flag for flag in model.flags if flag.status.value == "open"]
+        return cls(
+            id=model.id,
+            work_item_ref=model.work_item_ref,
+            work_item_title=model.work_item_title,
+            client_ref=model.client_ref,
+            client_name=model.client_name,
+            status=model.status.value,
+            prior_year_package_id=model.prior_year_package_id,
+            baseline_reason=model.baseline_reason,
+            documents_considered=model.documents_considered,
+            documents_unreadable=model.documents_unreadable,
+            prior_year_documents=model.prior_year_documents,
+            model=model.model,
+            confidence_threshold=model.confidence_threshold,
+            average_confidence=model.average_confidence,
+            review_mode=model.review_mode,
+            validation=dict(model.validation or {}),
+            summary=model.summary,
+            error=model.error,
+            started_at=model.started_at,
+            finished_at=model.finished_at,
+            duration_seconds=model.duration_seconds,
+            triggered_by_email=model.triggered_by.email if model.triggered_by else None,
+            approved_by_email=model.approved_by.email if model.approved_by else None,
+            approved_at=model.approved_at,
+            entry_count=len(model.journal_entries),
+            decision_count=len(model.decisions),
+            open_flag_count=len(open_flags),
+            blocking_flag_count=len([flag for flag in open_flags if flag.is_blocking]),
+        )
+
+
+class RunCreate(BaseModel):
+    work_item_id: int
+
+
+class FlagResolveRequest(BaseModel):
+    resolution: str = Field(min_length=1, max_length=2000)
+    dismiss: bool = False
+
+
+class EntryReviewRequest(BaseModel):
+    approve: bool
+    note: str = Field(default="", max_length=2000)
+
+
+class RunDecisionRequest(BaseModel):
+    approve: bool
+    note: str = Field(default="", max_length=2000)
