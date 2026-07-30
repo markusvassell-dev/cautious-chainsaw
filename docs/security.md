@@ -166,14 +166,54 @@ Rules are never deleted or edited in place. A revision supersedes and links back
 switches a rule off. Both keep the version that explains what an earlier run did — deleting
 would remove the explanation for entries that may already have gone to a client.
 
-## What later phases must add
+## Deletion, and what survives it
 
-| Phase | Requirement |
+Spec item 12 requires deletion to remove stored raw files and learning examples while
+keeping a minimal record that it happened. Both halves matter, and they pull in opposite
+directions, so the split is explicit:
+
+**Destroyed**: the stored bytes (purged from the document store), the run and everything
+it produced — journal entries, decisions, flags — the generated Excel packages, the
+missing-information requests, and the rules scoped to that client or work item.
+
+**Kept**: a `deletion_records` row and the audit events. The record carries scope, counts,
+the client's name, who asked, when, and why. It carries no account names, filenames or
+amounts — a record listing what it destroyed would defeat the deletion. It keeps the
+client's name and the counts because a record that cannot say *whose* data it removed, or
+how much, cannot demonstrate a request was honoured.
+
+**Kept and reported**: firm-wide rules learned from that client's corrections. Once an
+admin has approved one it is firm policy, and removing it would silently change how every
+other client is booked. The preview names them; an operator can include them explicitly if
+that is genuinely what the request requires.
+
+**Not touched**: a package already uploaded to Karbon. Deleting here removes this system's
+copy; the file in the client's Karbon Documents tab has to be removed there. The preview
+says so rather than leaving the operator to assume otherwise.
+
+Ordering is bytes first, then the row. A crash between the two leaves a row marked deleted
+whose bytes are already gone — recoverable and honest. The other order would leave orphaned
+bytes in the store that nothing points at, which is the failure that matters here.
+
+Deletion is admin-only and two-step: preview, then execute with a reason and the counts
+echoed back. If the data changed in between, it is refused. The deletion *history* is
+readable by any reviewer, because checking a privacy request was honoured should not depend
+on the person who carried it out.
+
+Exporting the audit history is itself audited. An export copies the firm's whole record of
+who did what into a file that leaves the system.
+
+## Known gaps
+
+Every phase in the roadmap is built, so these are open items rather than scheduled work.
+
+| Gap | Where it stands |
 |---|---|
-| 2 | Virus/malware scanning of client uploads before processing. Retention policy for stored documents. |
-| 6 | A firm-wide rule's match text is written by a reviewer looking at one client's transactions, so it can carry that client's detail into every other client's prompt. Admin approval is the control today; a reviewer approving one should read it with that in mind. |
-| 7 | Deletion that genuinely removes raw files and learning examples while retaining the minimal audit record; audit-history export. |
-| Any | Optional MFA (spec item 7 lists it as a later addition). |
+| Virus and malware scanning | Uploads are MIME-allowlisted and size-capped, but nothing inspects their contents. Worth adding before a client can upload into a shared tenant. |
+| Automatic retention expiry | Deletion is on request. Nothing ages data out on its own, so a firm with a stated retention period has to enforce it by hand. |
+| Firm-wide rule text | A firm-wide rule's match text is written by a reviewer looking at one client's transactions, so it can carry that client's detail into every other client's prompt. Admin approval is the control; a reviewer approving one should read it with that in mind. |
+| Optional MFA | Spec item 7 lists it as a later addition. Not built. |
+| Karbon upload and webhooks | Unverified against a real tenant — see `docs/karbon-capabilities.md`. The code reports `unsupported` rather than guessing. |
 
 ## Reporting
 

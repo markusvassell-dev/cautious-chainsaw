@@ -9,16 +9,19 @@ prepare journal entries, generates an Excel package, validates it, and — when 
 errors exist and the configured review mode allows it — uploads the completed package back
 to the same Karbon Work item's Documents tab.
 
-> **Build status: Phases 0–6.** Built: the Karbon capability probe; the deployable
-> skeleton (auth, RBAC, audit log, worker, dashboard); document storage with a 10,000-file
-> capacity target; staff-mediated client contact; Karbon work-item sync and document
-> ingestion; per-client settings; prior-year baseline discovery and pinning; the AI
-> bookkeeping engine with its decision log, journal entries and internal flag queue; and
-> the completed Excel package with its validation gate and the return to Karbon; and
-> rule learning with dashboard-editable settings and the automation controls.
+> **Build status: Phases 0–7.** Every page the specification lists exists and there are no
+> placeholders left: the Karbon capability probe; the deployable skeleton (auth, RBAC,
+> audit log, worker, dashboard); document storage sized for 10,000 files; staff-mediated
+> client contact; Karbon work-item sync and document ingestion; per-client settings;
+> prior-year baseline discovery and pinning; the AI bookkeeping engine with its decision
+> log, journal entries and internal flag queue; the completed Excel package with its
+> validation gate and the return to Karbon; rule learning, dashboard-editable settings and
+> the automation controls; and the deletion and privacy centre with audit export.
+> See [`docs/roadmap.md`](docs/roadmap.md).
 >
-> Not yet built: the deletion and privacy centre (Phase 7). See
-> [`docs/roadmap.md`](docs/roadmap.md).
+> Two things are built but unverified against the real Karbon tenant, because verifying
+> them means writing to a live work item: **document upload** and **whether a document
+> webhook exists**. Run the probe before this goes near a client.
 >
 > The engine ships switched off. Without `ANTHROPIC_API_KEY` no client data is sent
 > anywhere and a run refuses to start, saying why — setting that key is a deliberate
@@ -95,12 +98,14 @@ python ../scripts/karbon_probe.py --allow-write --work-item-id <SANDBOX_WORK_ITE
 cd backend && pytest
 ```
 
-No test reaches the Claude API. The bookkeeping engine takes a model object and the suite
-passes a stub, so tests are fast, deterministic, free, and never send fixtures to a third
-party. What the engine tests actually check is the handling of *bad* model output —
-unbalanced entries, out-of-range confidence, citations to files that do not exist,
-malformed entry lists — because that is where a bookkeeping system either holds up or
-quietly produces a clean-looking package with a hole in it.
+No test reaches the Claude API or Karbon — both are stubbed, so the suite is fast,
+deterministic, free, and never sends fixtures to a third party. What the tests actually
+check is the handling of *bad* input: unbalanced entries, unreadable scans, citations to
+files that do not exist, stale confirmations on a deletion. That is where a bookkeeping
+system either holds up or quietly produces a clean-looking package with a hole in it.
+
+[`docs/testing.md`](docs/testing.md) maps the suite to the twelve areas spec item 16
+requires, and states what is *not* covered.
 
 ## Documentation
 
@@ -110,6 +115,7 @@ quietly produces a clean-looking package with a hole in it.
 | [`docs/karbon-capabilities.md`](docs/karbon-capabilities.md) | Capability matrix — regenerate with the probe |
 | [`docs/deployment.md`](docs/deployment.md) | Railway deployment checklist |
 | [`docs/security.md`](docs/security.md) | Auth model, roles, audit logging, data handling |
+| [`docs/testing.md`](docs/testing.md) | What the suite covers, mapped to spec item 16 |
 
 ## Security notes
 

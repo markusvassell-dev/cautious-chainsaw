@@ -16,7 +16,13 @@ from app.models.audit import AuditAction
 from app.models.document import Document
 from app.models.user import User
 from app.models.work_item import WorkItem
-from app.schemas import DocumentRead, SyncResult, WorkItemRead, WorkItemScopeUpdate
+from app.schemas import (
+    DocumentRead,
+    SyncResult,
+    WorkItemRead,
+    WorkItemReviewModeUpdate,
+    WorkItemScopeUpdate,
+)
 from app.services.karbon_sync import sync_all, sync_work_item
 
 logger = logging.getLogger(__name__)
@@ -99,6 +105,40 @@ def set_scope(
             f"{'(pinned)' if payload.pin else ''}"
         ).strip(),
         detail={"in_scope": payload.in_scope, "pinned": payload.pin},
+        request=request,
+    )
+    db.commit()
+    return work_item
+
+
+@router.patch("/{work_item_id}/review-mode", response_model=WorkItemRead)
+def set_review_mode(
+    work_item_id: int,
+    payload: WorkItemReviewModeUpdate,
+    request: Request,
+    db: Session = Depends(get_db),
+    reviewer: User = Depends(require_reviewer),
+) -> WorkItem:
+    """Override the review mode for this engagement alone (spec item 3).
+
+    Null clears it, so the client's setting applies again — the same "null means inherit"
+    rule the client settings use, for the same reason: without it an override could be set
+    but never removed.
+    """
+    work_item = _get_or_404(db, work_item_id)
+    work_item.review_mode = payload.review_mode
+
+    write_audit_event(
+        db,
+        action=AuditAction.CLIENT_SETTINGS_UPDATED,
+        actor=reviewer,
+        target_type="work_item",
+        target_id=work_item.karbon_key,
+        summary=(
+            f"Set the review mode for {work_item.title!r} to "
+            f"{payload.review_mode.value if payload.review_mode else 'inherit'}"
+        ),
+        detail={"review_mode": payload.review_mode.value if payload.review_mode else None},
         request=request,
     )
     db.commit()

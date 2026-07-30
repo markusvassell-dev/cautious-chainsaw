@@ -7,6 +7,7 @@ autogenerate and the test fixtures both rely on.
 from app.models.audit import AuditAction, AuditEvent, scrub_detail
 from app.models.client import Client, ReviewMode
 from app.models.client_request import ClientRequest, ClientRequestStatus
+from app.models.deletion import DeletionRecord, DeletionScope
 from app.models.document import Document, DocumentKind, DocumentSource
 from app.models.output import OutputPackage, OutputState, UploadState
 from app.models.prior_year import PackageSource, PriorYearDocument, PriorYearPackage
@@ -36,6 +37,8 @@ __all__ = [
     "ClientRequest",
     "ClientRequestStatus",
     "DecisionOrigin",
+    "DeletionRecord",
+    "DeletionScope",
     "Document",
     "DocumentKind",
     "DocumentSource",

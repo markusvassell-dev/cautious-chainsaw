@@ -12,6 +12,7 @@ from decimal import Decimal
 from pydantic import BaseModel, ConfigDict, EmailStr, Field
 
 from app.models.client import ReviewMode
+from app.models.deletion import DeletionScope
 from app.models.document import DocumentKind, DocumentSource
 from app.models.rule import MatchField, RuleScope
 from app.models.user import Role
@@ -171,6 +172,9 @@ class WorkItemRead(BaseModel):
     in_scope: bool
     scope_is_pinned: bool
     matched_pattern: str
+    # The most specific level of the review-mode hierarchy. Null means inherit from the
+    # client, then the firm (spec item 3).
+    review_mode: ReviewMode | None
     sync_state: SyncState
     last_synced_at: datetime | None
     last_sync_error: str
@@ -182,6 +186,12 @@ class WorkItemScopeUpdate(BaseModel):
     in_scope: bool
     # Pinning stops the next discovery run from undoing a deliberate decision.
     pin: bool = True
+
+
+class WorkItemReviewModeUpdate(BaseModel):
+    """Null clears the override so the client's setting applies again."""
+
+    review_mode: ReviewMode | None = None
 
 
 class SyncResult(BaseModel):
@@ -786,3 +796,72 @@ class SettingWriteRequest(BaseModel):
 class PauseRequest(BaseModel):
     paused: bool
     reason: str = Field(default="", max_length=500)
+
+
+# --- Deletion and privacy (Phase 7) ---------------------------------------
+
+
+class DeletionPlanRequest(BaseModel):
+    scope: DeletionScope
+    target: str = Field(min_length=1, max_length=200)
+
+
+class DeletionExecuteRequest(BaseModel):
+    scope: DeletionScope
+    target: str = Field(min_length=1, max_length=200)
+    reason: str = Field(
+        min_length=3,
+        max_length=4000,
+        description="Recorded permanently. This is the one action nobody can undo.",
+    )
+    # Firm-wide rules learned from this client are firm policy now; removing them changes
+    # how other clients are booked, so it has to be asked for explicitly.
+    include_firm_wide_rules: bool = False
+    # The caller echoes back the counts it was shown. If the data changed in between, the
+    # deletion is refused rather than silently removing more than the operator agreed to.
+    confirm_documents: int | None = None
+    confirm_runs: int | None = None
+
+
+class DeletionRecordRead(BaseModel):
+    id: int
+    scope: str
+    target: str
+    target_label: str
+    reason: str
+    documents_purged: int
+    bytes_purged: int
+    runs_deleted: int
+    journal_entries_deleted: int
+    decisions_deleted: int
+    flags_deleted: int
+    outputs_deleted: int
+    client_requests_deleted: int
+    rules_deleted: int
+    rules_retained: int
+    warnings: list[str]
+    requested_at: datetime
+    requested_by_email: str
+
+    @classmethod
+    def from_model(cls, model) -> DeletionRecordRead:
+        return cls(
+            id=model.id,
+            scope=model.scope.value,
+            target=model.target,
+            target_label=model.target_label,
+            reason=model.reason,
+            documents_purged=model.documents_purged,
+            bytes_purged=model.bytes_purged,
+            runs_deleted=model.runs_deleted,
+            journal_entries_deleted=model.journal_entries_deleted,
+            decisions_deleted=model.decisions_deleted,
+            flags_deleted=model.flags_deleted,
+            outputs_deleted=model.outputs_deleted,
+            client_requests_deleted=model.client_requests_deleted,
+            rules_deleted=model.rules_deleted,
+            rules_retained=model.rules_retained,
+            warnings=list(model.warnings or []),
+            requested_at=model.requested_at,
+            requested_by_email=model.requested_by_email,
+        )

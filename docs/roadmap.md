@@ -155,13 +155,35 @@ built in earlier phases. What this one adds:
 Rule manager and Automation settings pages are real. The only remaining placeholder is the
 Phase 7 deletion and privacy centre.
 
-## Phase 7 — privacy, deletion, hardening
+## Phase 7 — privacy, deletion, hardening ✅ built
 
-- Deletion/privacy centre: delete raw source files and AI learning examples, export audit
-  history, retain a minimal record that deletion occurred
-- Full test matrix per spec item 16
-- Internationalisation of the workflow config: country, tax type, client type, bookkeeping
-  workflow (spec item 13 — the system is not Canada-only)
+- **Deletion is two-step.** `preview` counts exactly what would go without touching
+  anything; executing requires a reason and the counts echoed back. If the data changed in
+  between — a sync brought in new documents — the deletion is refused rather than silently
+  removing more than the operator agreed to.
+- **The record outlives the data** (spec item 12). A `deletion_records` row and the audit
+  events survive, carrying scope, counts, who asked, when and why — and nothing about
+  contents, because a record listing what it destroyed would defeat the deletion. The
+  client's name and the counts *do* survive: a record that cannot say whose data it removed
+  cannot demonstrate a request was honoured.
+- **Bytes first, rows second.** A crash between the two leaves a row marked deleted whose
+  bytes are already gone, which is recoverable. The other order leaves orphaned bytes
+  nothing points at — the failure that actually matters for a privacy request.
+- **Firm-wide rules are kept, reported, and unlinked.** A rule that began as one client's
+  correction and was then approved for every client is firm policy; deleting it would
+  silently rebook other clients. The preview names them and an operator can include them
+  explicitly.
+- **Audit export** as CSV or JSON, filterable, and itself audited — an export copies the
+  firm's whole record of who did what into a file that leaves the system.
+- Deletion & privacy centre page is real. It was the last placeholder.
+
+Also in this phase: the per-work-item review mode override reached the dashboard (spec
+item 3 requires review mode configurable per work item; the model and API had it, the UI
+did not), and [`docs/testing.md`](testing.md) maps the suite to spec item 16's twelve
+required areas and states what is not covered.
+
+Spec item 13's internationalisation — country, tax type, client type and bookkeeping
+workflow per client — was built in Phase 3.
 
 ## Open questions
 

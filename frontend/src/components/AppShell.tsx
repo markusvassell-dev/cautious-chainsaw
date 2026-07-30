@@ -64,7 +64,10 @@ const NAV: NavSection[] = [
       { label: 'Automation settings', path: '/settings/automation', minimumRole: 'reviewer' },
       { label: 'Client settings', path: '/settings/clients', minimumRole: 'reviewer' },
       { label: 'User management', path: '/settings/users', minimumRole: 'admin' },
-      { label: 'Deletion & privacy', path: '/settings/privacy', minimumRole: 'admin' },
+      // Reviewer, not admin: the page hides the delete controls from non-admins, but the
+      // record of what was deleted has to be checkable by someone other than the person
+      // who did it.
+      { label: 'Deletion & privacy', path: '/settings/privacy', minimumRole: 'reviewer' },
     ],
   },
 ];

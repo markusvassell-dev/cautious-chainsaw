@@ -107,8 +107,10 @@ class AuditAction(str, enum.Enum):
     AUTOMATION_RESUMED = "automation.resumed"
     RUN_FORCED_TO_REVIEW = "run.forced_to_review"
 
-    # Reserved for later phases so the vocabulary is stable from the start.
+    # Privacy and deletion (Phase 7). DATA_DELETED is the record that survives the data
+    # it describes — spec item 12 requires it to outlive what was removed.
     DATA_DELETED = "data.deleted"
+    AUDIT_EXPORTED = "audit.exported"
 
 
 class AuditEvent(Base):

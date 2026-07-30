@@ -13,7 +13,7 @@ import KarbonSettings from './pages/KarbonSettings';
 import Login from './pages/Login';
 import MissingInformation from './pages/MissingInformation';
 import Outputs from './pages/Outputs';
-import Placeholder from './pages/Placeholder';
+import PrivacyCentre from './pages/PrivacyCentre';
 import Rules from './pages/Rules';
 import Runs from './pages/Runs';
 import Users from './pages/Users';
@@ -56,6 +56,9 @@ export default function App() {
         {/* Built in Phase 3 */}
         <Route path="/settings/clients" element={<ClientSettings />} />
 
+        {/* Built in Phase 7 */}
+        <Route path="/settings/privacy" element={<PrivacyCentre />} />
+
         {/* Built in Phase 6 */}
         <Route path="/rules" element={<Rules />} />
         <Route path="/settings/automation" element={<AutomationSettings />} />
@@ -68,22 +71,6 @@ export default function App() {
         <Route path="/journal-entries" element={<JournalEntries />} />
         <Route path="/flags" element={<Flags />} />
 
-        {/* Scheduled for later phases — see docs/roadmap.md */}
-        <Route
-          path="/settings/privacy"
-          element={
-            <Placeholder
-              title="Deletion & privacy centre"
-              description="Remove stored work and learning examples on request."
-              phase="Phase 7 — privacy and hardening"
-              delivers={[
-                'Delete raw source files and AI learning examples',
-                'Export audit history',
-                'Retain a minimal record that deletion occurred, per spec item 12',
-              ]}
-            />
-          }
-        />
 
         <Route path="*" element={<Navigate to="/work-items" replace />} />
       </Routes>

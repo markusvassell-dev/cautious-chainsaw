@@ -12,8 +12,10 @@ import {
   IconButton,
   Paper,
   Stack,
+  MenuItem,
   Switch,
   Table,
+  TextField,
   TableBody,
   TableCell,
   TableContainer,
@@ -24,7 +26,15 @@ import {
 } from '@mui/material';
 import { Fragment, useCallback, useEffect, useState } from 'react';
 
-import { api, hasRole, type Document, type SyncResult, type WorkItem } from '../api/client';
+import {
+  api,
+  hasRole,
+  REVIEW_MODE_LABEL,
+  type Document,
+  type ReviewMode,
+  type SyncResult,
+  type WorkItem,
+} from '../api/client';
 import { useAuth } from '../auth/AuthContext';
 import PageHeader from '../components/PageHeader';
 
@@ -95,6 +105,18 @@ export default function WorkItems() {
       await load();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not change scope');
+    }
+  }
+
+  async function setReviewMode(workItem: WorkItem, mode: ReviewMode | '') {
+    setError(null);
+    try {
+      await api.patch<WorkItem>(`/api/work-items/${workItem.id}/review-mode`, {
+        review_mode: mode === '' ? null : mode,
+      });
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not change the review mode');
     }
   }
 
@@ -170,6 +192,7 @@ export default function WorkItems() {
                 <TableCell sx={{ fontWeight: 600 }}>Client</TableCell>
                 <TableCell sx={{ fontWeight: 600 }}>Sync</TableCell>
                 <TableCell sx={{ fontWeight: 600 }}>Documents</TableCell>
+                <TableCell sx={{ fontWeight: 600, width: 210 }}>Review mode</TableCell>
                 <TableCell sx={{ fontWeight: 600, width: 110 }}>In scope</TableCell>
               </TableRow>
             </TableHead>
@@ -208,6 +231,28 @@ export default function WorkItems() {
                         </Button>
                       </TableCell>
                       <TableCell>
+                        <TextField
+                          select
+                          size="small"
+                          fullWidth
+                          disabled={!canManage}
+                          value={workItem.review_mode ?? ''}
+                          onChange={(event) =>
+                            void setReviewMode(
+                              workItem,
+                              event.target.value as ReviewMode | '',
+                            )
+                          }
+                        >
+                          <MenuItem value="">Inherit from the client</MenuItem>
+                          {(Object.keys(REVIEW_MODE_LABEL) as ReviewMode[]).map((mode) => (
+                            <MenuItem key={mode} value={mode}>
+                              {REVIEW_MODE_LABEL[mode]}
+                            </MenuItem>
+                          ))}
+                        </TextField>
+                      </TableCell>
+                      <TableCell>
                         <Switch
                           checked={workItem.in_scope}
                           disabled={!canManage}
@@ -216,7 +261,7 @@ export default function WorkItems() {
                       </TableCell>
                     </TableRow>
                     <TableRow>
-                      <TableCell colSpan={5} sx={{ py: 0, border: 0 }}>
+                      <TableCell colSpan={6} sx={{ py: 0, border: 0 }}>
                         <Collapse in={expanded === workItem.id} unmountOnExit>
                           <Box sx={{ py: 2, pl: 2 }}>
                             {(documents[workItem.id] ?? []).length === 0 ? (

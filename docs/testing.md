@@ -1,0 +1,65 @@
+# Testing
+
+```bash
+cd backend && pytest
+```
+
+No test reaches the Claude API or Karbon. The bookkeeping engine takes a model object and
+the suite passes a stub; Karbon is stubbed the same way. That keeps the suite fast,
+deterministic and free, and — more importantly — means client-shaped fixtures never leave
+the machine and CI needs no credentials.
+
+## What the tests are actually for
+
+The interesting cases are the failures. Anyone can assert that a clean run produces clean
+output; what decides whether this system is trustworthy is what it does when the model
+returns an unbalanced entry, when a scanned receipt cannot be read, when a rule contradicts
+the model, when a reviewer approves something the gate rejects, or when a deletion is asked
+for twice. Most of the suite is those.
+
+## Spec item 16 coverage
+
+The specification names twelve areas that must have tests. This is where each one lives.
+
+| Spec item 16 requires | Where it is covered |
+|---|---|
+| Login | `test_auth.py` — success, wrong password, unknown account not distinguishable from a wrong password, long passwords not truncated at bcrypt's 72 bytes, session revocation on logout and password change, replayed tokens rejected. `test_rate_limit.py` — throttling after repeated failures, and that throttling is not an account-existence oracle. |
+| Role permissions | `test_rbac_and_users.py` — the four-role hierarchy, admin self-lockout guards, user management. Role boundaries are also asserted at every endpoint in the feature suites (`test_documents_api.py`, `test_karbon_sync.py`, `test_outputs.py`, `test_rules.py`, `test_automation.py`, `test_privacy.py`). |
+| Karbon file sync | `test_karbon_sync.py` — title pattern matching, discovery is idempotent, pinned scope survives re-discovery, documents dedupe on Karbon id, one work item's failure does not stop the others. |
+| Missing information detection | `test_client_requests.py` — quiet-period batching, assignee resolution and fallback, the guard that refuses any external recipient. `test_ai_engine.py` — a run's missing items open a staff request and email nobody. |
+| AI bookkeeping run creation | `test_ai_engine.py` — a clean run end to end, the prompt carries both prior and current-year documents, the run records which baseline it used and why, a model failure leaves a `failed` run rather than nothing. |
+| Journal-entry balancing | `test_ai_engine.py` — balance is recomputed rather than believed, an unbalanced entry is flagged *and kept*, money survives as `Decimal`, currency symbols and thousands separators parse. |
+| Human flag creation | `test_ai_engine.py` — unreadable files flagged whether or not the model noticed, low-confidence entries flagged against the effective threshold, no baseline is a blocking flag, an unrecognised flag kind degrades rather than being dropped. |
+| Rule learning | `test_rules.py` — scope precedence, firm-wide approval, versioning on edit, enforcement over the model's output, corrections saved as rules from both a flag and an entry review. |
+| Auto upload | `test_outputs.py` — auto-upload skips approval but not validation, a clean run under auto-upload uploads exactly once, a second attempt is refused. |
+| Human review mode | `test_ai_engine.py` — human-review-required holds a clean run, auto-upload still holds a run with blocking flags, a work-item mode beats the client's. `test_automation.py` — the firm default reaches a client with no override, and a client override beats a changed firm default. |
+| Deletion/privacy action | `test_privacy.py` — preview counts without touching anything, bytes are purged and the tombstone kept, the record and audit event survive the data, another client is untouched, a stale confirmation is refused, firm-wide rules are kept and reported. |
+| Audit logging | `test_audit_and_system.py` — credential scrubbing, no endpoint modifies the trail. Every feature suite asserts its own actions are recorded, and several assert the detail blob carries no client financial data. |
+
+## Things asserted because getting them wrong would be quiet
+
+A few tests exist because the failure they guard against would not announce itself:
+
+- **The audit detail carries no client financial data** (`test_ai_engine.py`,
+  `test_outputs.py`, `test_privacy.py`). A leak here would look like a working system.
+- **No flag title reaches a client-facing draft** (`test_ai_engine.py`). Spec item 14
+  requires human flags to stay internal, and the notification guard stops the app emailing
+  a client at all — but it does not inspect message *content*.
+- **A queued client request carries its draft immediately** (`test_ai_engine.py`). It used
+  to compose only at dispatch, so a staff member reviewing the queue saw a blank message.
+- **A settings change reaches a run** (`test_automation.py`). A settings page that stores a
+  value nothing reads is worse than none, because it looks like it worked.
+- **A document in both years is flagged once** (`test_ai_engine.py`). Flagging per
+  appearance made a reviewer resolve one problem twice.
+- **The generated workbook opens** (`test_outputs.py`). Asserted with `openpyxl` rather
+  than a byte count, which would pass just as happily for a corrupt file.
+
+## What is not covered
+
+- **No end-to-end test against real Karbon or a real model.** Both are stubbed. The Karbon
+  capability probe (`scripts/karbon_probe.py`) is the tool for verifying the real API, and
+  it is deliberately not part of the suite.
+- **No frontend tests.** The frontend is typechecked and built in CI; its behaviour is
+  exercised by hand against a running instance before each increment lands.
+- **No load or concurrency testing.** Two workers processing the same work item at once is
+  guarded by the ingest dedupe, not proven by a test.

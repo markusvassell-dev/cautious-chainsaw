@@ -26,6 +26,7 @@ from app.api import (
     clients,
     documents,
     outputs,
+    privacy,
     rules,
     runs,
     system,
@@ -100,6 +101,7 @@ protected = [
     outputs.router,
     rules.router,
     automation.router,
+    privacy.router,
 ]
 for router in protected:
     app.include_router(router, dependencies=[Depends(get_current_user)])

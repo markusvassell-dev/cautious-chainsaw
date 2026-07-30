@@ -224,6 +224,8 @@ export interface WorkItem {
   in_scope: boolean;
   scope_is_pinned: boolean;
   matched_pattern: string;
+  /** Null means inherit from the client, then the firm. */
+  review_mode: ReviewMode | null;
   sync_state: 'never_synced' | 'ok' | 'failed';
   last_synced_at: string | null;
   last_sync_error: string;
@@ -580,4 +582,62 @@ export interface OperatorSetting {
 export interface AutomationStatus {
   paused: boolean;
   checked_at: string;
+}
+
+// --- Phase 7: deletion and privacy ----------------------------------------
+
+export type DeletionScope = 'document' | 'run' | 'work_item' | 'client';
+
+export const DELETION_SCOPE_LABEL: Record<DeletionScope, string> = {
+  document: 'One document',
+  run: 'One bookkeeping run and everything it produced',
+  work_item: 'One work item: its documents, runs and outputs',
+  client: 'Everything held for one client',
+};
+
+export interface FirmWideRuleRef {
+  id: number;
+  match_text: string;
+  account_name: string;
+  status: string;
+}
+
+export interface DeletionPlan {
+  scope: DeletionScope;
+  target: string;
+  target_label: string;
+  documents: number;
+  document_bytes: number;
+  runs: number;
+  journal_entries: number;
+  decisions: number;
+  flags: number;
+  outputs: number;
+  client_requests: number;
+  rules: number;
+  firm_wide_rules: FirmWideRuleRef[];
+  already_deleted: number;
+  notes: string[];
+  is_empty: boolean;
+}
+
+export interface DeletionRecord {
+  id: number;
+  scope: DeletionScope;
+  target: string;
+  target_label: string;
+  reason: string;
+  documents_purged: number;
+  bytes_purged: number;
+  runs_deleted: number;
+  journal_entries_deleted: number;
+  decisions_deleted: number;
+  flags_deleted: number;
+  outputs_deleted: number;
+  client_requests_deleted: number;
+  rules_deleted: number;
+  rules_retained: number;
+  warnings: string[];
+  requested_at: string;
+  requested_by_email: string;
 }
