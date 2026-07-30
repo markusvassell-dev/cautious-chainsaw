@@ -21,9 +21,9 @@ from decimal import Decimal
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.config import get_settings
 from app.models.client import Client, ReviewMode
 from app.models.work_item import WorkItem
+from app.services.settings import get_value as get_setting
 
 logger = logging.getLogger(__name__)
 
@@ -46,21 +46,24 @@ class EffectiveSettings:
         return self.review_mode is ReviewMode.AUTO_UPLOAD
 
 
-def default_review_mode() -> ReviewMode:
+def default_review_mode(db: Session) -> ReviewMode:
     """The firm-wide setting, falling back safely if it is misconfigured.
 
+    Read through the settings service, so a change made on the Automation settings page
+    actually reaches every client that has not overridden it — a stored setting nothing
+    reads looks like it worked and does nothing.
+
     An unrecognised value resolves to "human review when flags exist" rather than to
-    auto-upload. A typo in an environment variable must never be the reason an unreviewed
-    package reached a client's Karbon file.
+    auto-upload. A typo must never be the reason an unreviewed package reached a client's
+    Karbon file.
     """
-    configured = (get_settings().default_review_mode or "").strip().lower()
+    configured = str(get_setting(db, "default_review_mode") or "").strip().lower()
     try:
         return ReviewMode(configured)
     except ValueError:
         if configured:
             logger.warning(
-                "DEFAULT_REVIEW_MODE=%r is not a valid review mode; using "
-                "human_review_when_flags.",
+                "The firm review mode %r is not valid; using human_review_when_flags.",
                 configured,
             )
         return ReviewMode.HUMAN_REVIEW_WHEN_FLAGS
@@ -91,7 +94,6 @@ def effective_settings(
     db: Session, client_ref: str, work_item: WorkItem | None = None
 ) -> EffectiveSettings:
     """Resolve settings for one work item: work item, then client, then firm default."""
-    settings = get_settings()
     client = (
         db.scalar(select(Client).where(Client.client_ref == client_ref)) if client_ref else None
     )
@@ -107,7 +109,7 @@ def effective_settings(
         review_source = f"client {client.name or client.client_ref}"
 
     if review_mode is None:
-        review_mode = default_review_mode()
+        review_mode = default_review_mode(db)
         review_source = "firm default"
 
     threshold: Decimal | None = None
@@ -116,7 +118,7 @@ def effective_settings(
         threshold = Decimal(str(client.confidence_threshold))
         threshold_source = f"client {client.name or client.client_ref}"
     if threshold is None:
-        threshold = Decimal(str(settings.ai_confidence_threshold))
+        threshold = Decimal(str(get_setting(db, "ai_confidence_threshold")))
         threshold_source = "firm default"
 
     paused = bool(client and client.automation_paused)

@@ -83,6 +83,8 @@ export const api = {
     request<T>(path, { method: 'POST', body: body ? JSON.stringify(body) : undefined }),
   patch: <T,>(path: string, body: unknown) =>
     request<T>(path, { method: 'PATCH', body: JSON.stringify(body) }),
+  put: <T,>(path: string, body: unknown) =>
+    request<T>(path, { method: 'PUT', body: JSON.stringify(body) }),
   delete: <T,>(path: string, body?: unknown) =>
     request<T>(path, { method: 'DELETE', body: body ? JSON.stringify(body) : undefined }),
 
@@ -511,4 +513,71 @@ export function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+// --- Phase 6: rules and operator settings ---------------------------------
+
+export type RuleScope = 'work_item' | 'client' | 'firm_wide';
+export type RuleStatus = 'proposed' | 'active' | 'rejected' | 'superseded' | 'retired';
+export type MatchField = 'description' | 'account_name';
+
+export const RULE_SCOPE_LABEL: Record<RuleScope, string> = {
+  work_item: 'This work item only',
+  client: 'This client going forward',
+  firm_wide: 'All clients (needs admin approval)',
+};
+
+export interface Rule {
+  id: number;
+  scope: RuleScope;
+  scope_label: string;
+  client_ref: string;
+  work_item_ref: string;
+  match_field: MatchField;
+  match_text: string;
+  account_name: string;
+  account_code: string;
+  note: string;
+  status: RuleStatus;
+  version: number;
+  supersedes_id: number | null;
+  source_run_id: number | null;
+  source_flag_id: number | null;
+  source_entry_id: number | null;
+  created_at: string;
+  created_by_email: string | null;
+  decided_at: string | null;
+  decided_by_email: string | null;
+  decision_note: string;
+  times_applied: number;
+  last_applied_at: string | null;
+}
+
+/** The optional "save this as a rule" payload on any correction. */
+export interface RuleFromCorrection {
+  scope: RuleScope;
+  match_text: string;
+  account_name: string;
+  account_code?: string;
+  match_field?: MatchField;
+  note?: string;
+}
+
+export interface OperatorSetting {
+  key: string;
+  label: string;
+  kind: 'review_mode' | 'fraction' | 'minutes' | 'patterns' | 'flag';
+  description: string;
+  value: unknown;
+  default: unknown;
+  source: 'dashboard' | 'environment';
+  env_var: string;
+  updated_at: string | null;
+  updated_by_email: string | null;
+  note: string;
+}
+
+export interface AutomationStatus {
+  paused: boolean;
+  checked_at: string;
 }

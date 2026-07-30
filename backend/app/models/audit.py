@@ -94,9 +94,20 @@ class AuditAction(str, enum.Enum):
     OUTPUT_UPLOADED = "output.uploaded"
     OUTPUT_UPLOAD_FAILED = "output.upload_failed"
 
-    # Reserved for later phases so the vocabulary is stable from the start.
+    # Rule learning and operator settings (Phase 6)
+    RULE_CREATED = "rule.created"
     RULE_PROPOSED = "rule.proposed"
+    RULE_REVISED = "rule.revised"
     RULE_APPROVED = "rule.approved"
+    RULE_REJECTED = "rule.rejected"
+    RULE_RETIRED = "rule.retired"
+    RULE_APPLIED = "rule.applied"
+    SETTING_CHANGED = "setting.changed"
+    AUTOMATION_PAUSED = "automation.paused"
+    AUTOMATION_RESUMED = "automation.resumed"
+    RUN_FORCED_TO_REVIEW = "run.forced_to_review"
+
+    # Reserved for later phases so the vocabulary is stable from the start.
     DATA_DELETED = "data.deleted"
 
 

@@ -122,17 +122,38 @@ plausible paths and records `unsupported` as a distinct state from `failed`, so 
 spends an afternoon retrying something that was never going to work. Confirm it with
 `python scripts/karbon_probe.py --allow-write --work-item-id <SANDBOX_KEY>`.
 
-## Phase 6 — review modes, queues, email, rule learning
+## Phase 6 — rule learning, operator settings, automation controls ✅ built
 
-- Review mode: auto upload / human review required / human review only when flags exist,
-  configurable globally, per client, and per work item
-- Internal flag queue — internal only, never sent to the client
-- Missing-information email through Karbon, batched after a configurable quiet period
-  (**blocked on Phase 0's client-email finding** — see Open questions)
-- Rule learning: a human correction becomes a rule scoped to this work item, this client,
-  or proposed firm-wide; firm-wide requires admin approval; rules versioned and auditable
-- Automation controls: pause, resume, rerun, force human review, approve, reject, delete,
-  reprocess
+Review modes, the internal flag queue and staff-mediated missing-information requests were
+built in earlier phases. What this one adds:
+
+- **Rule learning** (spec item 10, safeguard 6). Correcting a flag or a journal entry can
+  save the correction as a rule in the same request — a separate step is a step people
+  skip, and a correction nobody records is one the system makes again next month.
+- **Scope is a hierarchy and the narrowest wins**: work item, then client, then firm-wide.
+  A firm-wide rule is a sensible default; a client who books something differently
+  overrides it rather than arguing with it.
+- **Firm-wide rules require admin approval** (spec item 11), and a proposal has no effect
+  on anybody's books while it waits. Creating one is always a proposal, even for an admin,
+  so the trail always shows a decision.
+- **Editing versions rather than mutates.** A revision supersedes and links back; nothing
+  is overwritten, so "why was this booked there in March?" is answerable with the rule as
+  it stood in March. Retiring switches a rule off without destroying that record.
+- **Rules are enforced, not merely suggested.** They go into the prompt as firm policy
+  *and* are applied deterministically to the output afterwards. Each correction writes a
+  decision naming the rule and the account it replaced — an unexplained account change
+  would be worse than no rule at all.
+- **Settings are editable from the dashboard** (spec item 10). Review mode, confidence
+  threshold, work-item patterns and the quiet period live in a `settings` table layered
+  over the environment: a row overrides, no row means the deployed value. Every change is
+  audited with its old and new value, and the page says where each value came from.
+- **Automation controls** (safeguard 4): a firm-wide pause that stops every run and every
+  upload, force-human-review that clears an approval, and reprocess — which starts a *new*
+  run rather than editing the old one, because the old run is the record of what happened
+  then.
+
+Rule manager and Automation settings pages are real. The only remaining placeholder is the
+Phase 7 deletion and privacy centre.
 
 ## Phase 7 — privacy, deletion, hardening
 

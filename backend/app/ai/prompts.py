@@ -257,6 +257,7 @@ def build_prompt(
     prior_year: list[DocumentBrief],
     current_year: list[DocumentBrief],
     confidence_threshold: float,
+    firm_rules: str = "",
 ) -> tuple[str, list[str]]:
     """Assemble the user prompt. Returns the prompt and any omissions worth recording.
 
@@ -282,6 +283,12 @@ def build_prompt(
         f"How it was chosen: {baseline_reason}",
         "",
     ]
+
+    # Rules come from the firm's own reviewers correcting earlier runs, so they outrank
+    # both the prior year and the model's judgement. They appear before the documents so
+    # they frame everything that follows.
+    if firm_rules:
+        sections.extend([firm_rules, ""])
 
     used = sum(len(part) for part in sections)
 

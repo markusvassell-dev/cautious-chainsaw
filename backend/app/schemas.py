@@ -13,6 +13,7 @@ from pydantic import BaseModel, ConfigDict, EmailStr, Field
 
 from app.models.client import ReviewMode
 from app.models.document import DocumentKind, DocumentSource
+from app.models.rule import MatchField, RuleScope
 from app.models.user import Role
 from app.models.work_item import SyncState
 
@@ -572,14 +573,32 @@ class RunCreate(BaseModel):
     work_item_id: int
 
 
+class RuleFromCorrection(BaseModel):
+    """Save this correction as a rule, so the system does it itself next time.
+
+    Optional on every correction endpoint: a reviewer fixing a one-off should not have to
+    decline a rule, and a reviewer fixing something recurring should not have to navigate
+    to another page to record it.
+    """
+
+    scope: RuleScope
+    match_text: str = Field(min_length=1, max_length=300)
+    account_name: str = Field(min_length=1, max_length=300)
+    account_code: str = Field(default="", max_length=60)
+    match_field: MatchField = MatchField.DESCRIPTION
+    note: str = Field(default="", max_length=2000)
+
+
 class FlagResolveRequest(BaseModel):
     resolution: str = Field(min_length=1, max_length=2000)
     dismiss: bool = False
+    learn: RuleFromCorrection | None = None
 
 
 class EntryReviewRequest(BaseModel):
     approve: bool
     note: str = Field(default="", max_length=2000)
+    learn: RuleFromCorrection | None = None
 
 
 class RunDecisionRequest(BaseModel):
@@ -653,3 +672,117 @@ class OutputGenerateRequest(BaseModel):
 class OutputDecisionRequest(BaseModel):
     approve: bool
     note: str = Field(default="", max_length=2000)
+
+
+# --- Rules and settings (Phase 6) -----------------------------------------
+
+
+class RuleRead(BaseModel):
+    id: int
+    scope: str
+    scope_label: str
+    client_ref: str
+    work_item_ref: str
+    match_field: str
+    match_text: str
+    account_name: str
+    account_code: str
+    note: str
+    status: str
+    version: int
+    supersedes_id: int | None
+    source_run_id: int | None
+    source_flag_id: int | None
+    source_entry_id: int | None
+    created_at: datetime
+    created_by_email: str | None
+    decided_at: datetime | None
+    decided_by_email: str | None
+    decision_note: str
+    times_applied: int
+    last_applied_at: datetime | None
+
+    @classmethod
+    def from_model(cls, model) -> RuleRead:
+        return cls(
+            id=model.id,
+            scope=model.scope.value,
+            scope_label=model.scope_label,
+            client_ref=model.client_ref,
+            work_item_ref=model.work_item_ref,
+            match_field=model.match_field.value,
+            match_text=model.match_text,
+            account_name=model.account_name,
+            account_code=model.account_code,
+            note=model.note,
+            status=model.status.value,
+            version=model.version,
+            supersedes_id=model.supersedes_id,
+            source_run_id=model.source_run_id,
+            source_flag_id=model.source_flag_id,
+            source_entry_id=model.source_entry_id,
+            created_at=model.created_at,
+            created_by_email=model.created_by.email if model.created_by else None,
+            decided_at=model.decided_at,
+            decided_by_email=model.decided_by.email if model.decided_by else None,
+            decision_note=model.decision_note,
+            times_applied=model.times_applied,
+            last_applied_at=model.last_applied_at,
+        )
+
+
+class RuleCreateRequest(BaseModel):
+    scope: RuleScope
+    match_text: str = Field(min_length=1, max_length=300)
+    account_name: str = Field(min_length=1, max_length=300)
+    account_code: str = Field(default="", max_length=60)
+    match_field: MatchField = MatchField.DESCRIPTION
+    client_ref: str = Field(default="", max_length=120)
+    work_item_ref: str = Field(default="", max_length=120)
+    note: str = Field(default="", max_length=2000)
+    source_run_id: int | None = None
+    source_flag_id: int | None = None
+    source_entry_id: int | None = None
+
+
+class RuleReviseRequest(BaseModel):
+    """Every field optional: an edit changes what it names and keeps the rest."""
+
+    match_text: str | None = Field(default=None, max_length=300)
+    account_name: str | None = Field(default=None, max_length=300)
+    account_code: str | None = Field(default=None, max_length=60)
+    match_field: MatchField | None = None
+    note: str | None = Field(default=None, max_length=2000)
+
+
+class RuleDecisionRequest(BaseModel):
+    approve: bool
+    note: str = Field(default="", max_length=2000)
+
+
+class RuleRetireRequest(BaseModel):
+    note: str = Field(default="", max_length=2000)
+
+
+class SettingRead(BaseModel):
+    key: str
+    label: str
+    kind: str
+    description: str
+    value: object
+    default: object
+    source: str
+    env_var: str
+    updated_at: datetime | None
+    updated_by_email: str | None
+    note: str
+
+
+class SettingWriteRequest(BaseModel):
+    value: object
+    note: str = Field(default="", max_length=500)
+
+
+class PauseRequest(BaseModel):
+    paused: bool
+    reason: str = Field(default="", max_length=500)

@@ -31,6 +31,7 @@ from app.models.audit import AuditAction
 from app.models.document import Document, DocumentKind, DocumentSource
 from app.models.work_item import SyncState, WorkItem
 from app.services.clients import ensure_client
+from app.services.settings import get_value as get_setting
 from app.storage import (
     DocumentTooLarge,
     StorageError,
@@ -75,9 +76,10 @@ def discover_work_items(db: Session, client: KarbonClient | None = None) -> dict
 
     Returns counts of what was seen, created and updated.
     """
-    settings = get_settings()
     client = client or KarbonClient()
-    patterns = settings.karbon_work_item_patterns
+    # Read through the settings service so the Settings page actually governs which work
+    # items get picked up (spec item 4 calls this "easy to change later from the dashboard").
+    patterns = get_setting(db, "karbon_work_item_patterns")
 
     try:
         items = client.list_work_items()

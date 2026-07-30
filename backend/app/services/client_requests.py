@@ -26,6 +26,7 @@ from app.models.audit import AuditAction
 from app.models.client_request import ClientRequest, ClientRequestStatus
 from app.models.user import Role, User
 from app.notifications import notify_staff
+from app.services.settings import get_value as get_setting
 
 logger = logging.getLogger(__name__)
 
@@ -166,7 +167,6 @@ def open_or_extend_request(
     Folding into an existing draft is what makes the quiet period work: three uploads in
     ten minutes produce one message, not three.
     """
-    settings = get_settings()
     now = datetime.now(UTC)
 
     existing = db.scalar(
@@ -191,7 +191,7 @@ def open_or_extend_request(
             # New information restarts the quiet period, so the client gets one message
             # covering everything rather than a follow-up minutes later.
             existing.quiet_period_ends_at = now + timedelta(
-                minutes=settings.missing_info_quiet_period_minutes
+                minutes=int(get_setting(db, "missing_info_quiet_period_minutes"))
             )
             _refresh_draft(existing)
         db.flush()
@@ -206,7 +206,8 @@ def open_or_extend_request(
         missing_items=list(missing_items),
         assigned_to_id=assignee.id if assignee else None,
         assignment_reason=reason,
-        quiet_period_ends_at=now + timedelta(minutes=settings.missing_info_quiet_period_minutes),
+        quiet_period_ends_at=now
+        + timedelta(minutes=int(get_setting(db, "missing_info_quiet_period_minutes"))),
     )
     _refresh_draft(request)
     db.add(request)

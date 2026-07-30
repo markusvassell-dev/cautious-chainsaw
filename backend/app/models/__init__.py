@@ -10,6 +10,7 @@ from app.models.client_request import ClientRequest, ClientRequestStatus
 from app.models.document import Document, DocumentKind, DocumentSource
 from app.models.output import OutputPackage, OutputState, UploadState
 from app.models.prior_year import PackageSource, PriorYearDocument, PriorYearPackage
+from app.models.rule import MatchField, Rule, RuleScope, RuleStatus
 from app.models.run import (
     AIDecision,
     BookkeepingRun,
@@ -22,6 +23,7 @@ from app.models.run import (
     ReviewStatus,
     RunStatus,
 )
+from app.models.setting import Setting
 from app.models.user import Role, User, UserSession
 from app.models.work_item import SyncState, WorkItem
 
@@ -49,8 +51,13 @@ __all__ = [
     "ReviewFlag",
     "ReviewMode",
     "ReviewStatus",
+    "MatchField",
     "Role",
+    "Rule",
+    "RuleScope",
+    "RuleStatus",
     "RunStatus",
+    "Setting",
     "SyncState",
     "UploadState",
     "User",

@@ -145,12 +145,33 @@ runs, decisions, flags — stays inside the firm. Five things guard it:
 A reviewer cannot approve a package whose validation currently fails. A gate anyone can
 wave through is decoration.
 
+## Rules, settings and who can change what
+
+Three levels, and the split is deliberate.
+
+- **Pausing the automation is reviewer-level.** Stopping is the safe direction, and
+  someone who has noticed something wrong should not have to find an admin first.
+- **Firm-wide settings are admin-level.** The review mode set on the Automation settings
+  page decides what happens to work for every client nobody has configured individually —
+  which is most of them.
+- **Firm-wide rules need an admin, and creating one is always a proposal** — even when an
+  admin creates it. Approval is a separate recorded act rather than an accident of who was
+  logged in, so the trail always shows a decision (spec item 11).
+
+Every settings change is audited with its old and new value: "who turned auto-upload on?"
+is a question the trail has to answer. Setting values are configuration rather than client
+data, so recording them is safe and useful.
+
+Rules are never deleted or edited in place. A revision supersedes and links back; retiring
+switches a rule off. Both keep the version that explains what an earlier run did — deleting
+would remove the explanation for entries that may already have gone to a client.
+
 ## What later phases must add
 
 | Phase | Requirement |
 |---|---|
 | 2 | Virus/malware scanning of client uploads before processing. Retention policy for stored documents. |
-| 6 | Rule learning stores human corrections. Those corrections describe client transactions, so a firm-wide rule must not carry one client's detail to another — scope needs enforcing, not just recording. |
+| 6 | A firm-wide rule's match text is written by a reviewer looking at one client's transactions, so it can carry that client's detail into every other client's prompt. Admin approval is the control today; a reviewer approving one should read it with that in mind. |
 | 7 | Deletion that genuinely removes raw files and learning examples while retaining the minimal audit record; audit-history export. |
 | Any | Optional MFA (spec item 7 lists it as a later addition). |
 

@@ -35,9 +35,11 @@ from app.models.audit import AuditAction
 from app.models.client import Client, ReviewMode
 from app.models.document import Document, DocumentKind
 from app.models.prior_year import PriorYearPackage
+from app.models.rule import Rule
 from app.models.run import (
     AIDecision,
     BookkeepingRun,
+    DecisionOrigin,
     FlagKind,
     JournalEntry,
     JournalLine,
@@ -48,6 +50,17 @@ from app.models.user import User
 from app.models.work_item import WorkItem
 from app.services.clients import effective_settings, ensure_client
 from app.services.prior_year import select_baseline
+from app.services.rules import (
+    describe_for_prompt,
+    live_rules,
+)
+from app.services.rules import (
+    record_application as record_rule_application,
+)
+from app.services.rules import (
+    resolve as resolve_rule,
+)
+from app.services.settings import automation_paused as firm_automation_paused
 from app.services.validation import evaluate as evaluate_validation
 
 logger = logging.getLogger(__name__)
@@ -172,6 +185,10 @@ def start_run(
     client = ensure_client(db, work_item.client_ref, work_item.client_name)
     resolved = effective_settings(db, work_item.client_ref, work_item)
 
+    if firm_automation_paused(db):
+        raise RunBlocked(
+            "Automation is paused firm-wide. Resume it on the Automation settings page."
+        )
     if resolved.automation_paused:
         raise RunBlocked(
             f"Automation is paused for this client. {resolved.paused_reason}".strip()
@@ -281,6 +298,10 @@ def _execute(
     run.prior_year_documents = len(prior)
     run.documents_unreadable = sum(1 for brief in all_briefs if not brief.readable)
 
+    # Loaded once: the prompt copy and the enforcement pass must use the same set, or
+    # the model would be told one thing and corrected against another.
+    rules = live_rules(db, client_ref=run.client_ref, work_item_ref=run.work_item_ref)
+
     prompt, omitted = build_prompt(
         client_name=work_item.client_name,
         client_ref=work_item.client_ref,
@@ -293,6 +314,7 @@ def _execute(
         prior_year=prior,
         current_year=current,
         confidence_threshold=float(resolved.confidence_threshold),
+        firm_rules=describe_for_prompt(rules),
     )
 
     result: ModelResult = model.complete(
@@ -368,7 +390,7 @@ def _execute(
     payload = result.payload
     threshold = Decimal(str(resolved.confidence_threshold))
 
-    entries = _record_entries(db, run, payload, all_briefs, threshold, flags)
+    entries = _record_entries(db, run, payload, all_briefs, threshold, flags, rules)
     decisions = _record_decisions(db, run, payload, all_briefs, threshold, flags)
     flags.extend(_model_flags(db, run, payload, all_briefs))
 
@@ -423,6 +445,75 @@ def _execute(
     )
 
 
+def _apply_rules_to_entry(
+    db: Session, run: BookkeepingRun, entry: JournalEntry, rules: list[Rule]
+) -> None:
+    """Enforce the firm's own rules over whatever the model produced.
+
+    The rules are also in the prompt, and the model usually follows them — but "usually" is
+    not what a firm means when it corrects a classification and says "always book it this
+    way". So the rule is applied here as well, deterministically.
+
+    The correction is never silent. Each one writes an `AIDecision` with origin
+    HUMAN_CORRECTED naming the rule and the account it replaced, so the decision log shows
+    a person's earlier judgement overriding the model rather than an unexplained account
+    change.
+    """
+    if not rules:
+        return
+
+    for line in entry.lines:
+        rule = resolve_rule(rules, line.description, line.account_name)
+        if rule is None:
+            continue
+        if (
+            line.account_name.strip().lower() == rule.account_name.strip().lower()
+            and (not rule.account_code or line.account_code == rule.account_code)
+        ):
+            continue  # the model already got there
+
+        previous_name, previous_code = line.account_name, line.account_code
+        line.account_name = rule.account_name
+        if rule.account_code:
+            line.account_code = rule.account_code
+        record_rule_application(rule)
+
+        db.add(
+            AIDecision(
+                run_id=run.id,
+                subject=f"Rule applied: {line.account_name}",
+                decision=(
+                    f"Re-booked from {previous_name or 'an unnamed account'} to "
+                    f"{rule.account_name}."
+                ),
+                reasoning=(
+                    f"A {rule.scope_label} rule set by the firm matches this line: "
+                    f"{rule.match_field.value} contains {rule.match_text!r}."
+                    + (f" {rule.note}" if rule.note else "")
+                ),
+                basis=f"rule #{rule.id} v{rule.version} ({rule.scope_label})",
+                source_document_id=entry.source_document_id,
+                source_document_name=entry.source_document_name,
+                confidence=Decimal("1.000"),
+                # The firm decided this, not the model.
+                origin=DecisionOrigin.HUMAN_CORRECTED,
+            )
+        )
+        write_audit_event(
+            db,
+            action=AuditAction.RULE_APPLIED,
+            actor_email="system",
+            target_type="rule",
+            target_id=rule.id,
+            summary=f"Applied rule {rule.id} to run {run.id}",
+            detail={
+                "run_id": run.id,
+                "scope": rule.scope.value,
+                "replaced_account_code": previous_code,
+            },
+        )
+
+
 def _record_entries(
     db: Session,
     run: BookkeepingRun,
@@ -430,6 +521,7 @@ def _record_entries(
     briefs: list[DocumentBrief],
     threshold: Decimal,
     flags: list[ReviewFlag],
+    rules: list[Rule],
 ) -> list[JournalEntry]:
     raw_entries = payload.get("journal_entries")
     if not isinstance(raw_entries, list):
@@ -472,6 +564,7 @@ def _record_entries(
 
         db.add(entry)
         entries.append(entry)
+        _apply_rules_to_entry(db, run, entry, rules)
 
         # Balance is recomputed here rather than taken on trust.
         if not entry.balances:

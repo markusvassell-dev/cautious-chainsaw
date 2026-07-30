@@ -4,6 +4,7 @@ import { Navigate, Route, Routes } from 'react-router-dom';
 import AppShell from './components/AppShell';
 import { useAuth } from './auth/AuthContext';
 import AuditHistory from './pages/AuditHistory';
+import AutomationSettings from './pages/AutomationSettings';
 import ClientSettings from './pages/ClientSettings';
 import Documents from './pages/Documents';
 import Flags from './pages/Flags';
@@ -13,6 +14,7 @@ import Login from './pages/Login';
 import MissingInformation from './pages/MissingInformation';
 import Outputs from './pages/Outputs';
 import Placeholder from './pages/Placeholder';
+import Rules from './pages/Rules';
 import Runs from './pages/Runs';
 import Users from './pages/Users';
 import WorkItems from './pages/WorkItems';
@@ -54,6 +56,10 @@ export default function App() {
         {/* Built in Phase 3 */}
         <Route path="/settings/clients" element={<ClientSettings />} />
 
+        {/* Built in Phase 6 */}
+        <Route path="/rules" element={<Rules />} />
+        <Route path="/settings/automation" element={<AutomationSettings />} />
+
         {/* Built in Phase 5 */}
         <Route path="/outputs" element={<Outputs />} />
 
@@ -63,36 +69,6 @@ export default function App() {
         <Route path="/flags" element={<Flags />} />
 
         {/* Scheduled for later phases — see docs/roadmap.md */}
-        <Route
-          path="/rules"
-          element={
-            <Placeholder
-              title="Rule manager"
-              description="Learned classifications and their scope."
-              phase="Phase 6 — rule learning"
-              delivers={[
-                'Rules scoped to a work item, a client, or firm-wide',
-                'Firm-wide rules require admin approval before they apply',
-                'Searchable, versioned, and auditable rule history',
-              ]}
-            />
-          }
-        />
-        <Route
-          path="/settings/automation"
-          element={
-            <Placeholder
-              title="Automation settings"
-              description="Review mode and processing controls."
-              phase="Phase 6 — review modes"
-              delivers={[
-                'Auto review/upload, human review required, or human review only when flags exist',
-                'Configurable globally, per client, and per work item',
-                'Pause, resume, rerun, force human review, approve, reject, reprocess',
-              ]}
-            />
-          }
-        />
         <Route
           path="/settings/privacy"
           element={

@@ -41,6 +41,7 @@ from app.models.document import Document, DocumentKind, DocumentSource
 from app.models.prior_year import PackageSource, PriorYearDocument, PriorYearPackage
 from app.models.user import User
 from app.services.karbon_sync import _field
+from app.services.settings import get_value as get_setting
 from app.storage import (
     DocumentTooLarge,
     StorageError,
@@ -83,10 +84,16 @@ def looks_completed(status: str) -> bool:
     )
 
 
-def looks_like_prior_year_work(title: str) -> str:
-    """Return the matched pattern, or "" — the prior-year equivalent of `match_pattern`."""
+def looks_like_prior_year_work(title: str, patterns: list[str] | None = None) -> str:
+    """Return the matched pattern, or "" — the prior-year equivalent of `match_pattern`.
+
+    Callers with a session pass the runtime patterns so the Settings page governs them;
+    the environment default is the fallback for callers that have none.
+    """
+    if patterns is None:
+        patterns = get_settings().prior_year_work_item_patterns
     lowered = (title or "").lower()
-    for pattern in get_settings().prior_year_work_item_patterns:
+    for pattern in patterns:
         candidate = pattern.strip().lower()
         if candidate and candidate in lowered:
             return pattern.strip()
@@ -127,6 +134,8 @@ def discover_packages(
         logger.warning("Prior-year discovery could not list work items: %s", exc)
         return list_packages(db, client_ref)
 
+    patterns = get_setting(db, "prior_year_work_item_patterns")
+
     for item in work_items:
         item_client = _field(item, "ClientKey", "ClientId", "ContactKey", "OrganizationKey")
         if item_client != client_ref:
@@ -139,7 +148,7 @@ def discover_packages(
 
         title = _field(item, "Title", "Name", "WorkTitle")
         status = _field(item, "WorkStatus", "Status", "PrimaryStatus")
-        if not looks_like_prior_year_work(title) or not looks_completed(status):
+        if not looks_like_prior_year_work(title, patterns) or not looks_completed(status):
             continue
 
         existing = db.scalar(

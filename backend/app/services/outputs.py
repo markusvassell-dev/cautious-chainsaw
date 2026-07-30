@@ -230,6 +230,10 @@ def upload_reasons_to_refuse(db: Session, package: OutputPackage) -> list[str]:
     # because app.services.clients imports models this module also imports.
     from app.models.work_item import WorkItem
     from app.services.clients import effective_settings
+    from app.services.settings import automation_paused as firm_automation_paused
+
+    if firm_automation_paused(db):
+        reasons.append("Automation is paused firm-wide.")
 
     work_item = db.scalar(
         select(WorkItem).where(WorkItem.karbon_key == package.work_item_ref)

@@ -21,10 +21,12 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.api import (
     auth,
+    automation,
     client_requests,
     clients,
     documents,
     outputs,
+    rules,
     runs,
     system,
     users,
@@ -96,6 +98,8 @@ protected = [
     runs.entries_router,
     runs.flags_router,
     outputs.router,
+    rules.router,
+    automation.router,
 ]
 for router in protected:
     app.include_router(router, dependencies=[Depends(get_current_user)])

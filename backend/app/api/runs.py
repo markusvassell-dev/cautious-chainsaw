@@ -38,16 +38,61 @@ from app.schemas import (
     FlagResolveRequest,
     JournalEntryRead,
     ReviewFlagRead,
+    RuleFromCorrection,
     RunCreate,
     RunDecisionRequest,
     RunRead,
 )
+from app.services.rules import RuleError, create_rule
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/runs", tags=["bookkeeping runs"])
 flags_router = APIRouter(prefix="/api/flags", tags=["review flags"])
 entries_router = APIRouter(prefix="/api/journal-entries", tags=["journal entries"])
+
+
+
+def _learn_from(
+    db: Session,
+    payload: RuleFromCorrection | None,
+    *,
+    actor: User,
+    run_id: int | None = None,
+    flag_id: int | None = None,
+    entry_id: int | None = None,
+) -> None:
+    """Turn a reviewer's correction into a rule, if they asked for one.
+
+    Spec safeguard 6. Recording the rule in the same request as the correction is what
+    makes the learning loop actually happen: a separate step is a step people skip, and a
+    correction nobody recorded is one the system will make again next month.
+    """
+    if payload is None:
+        return
+
+    run = db.get(BookkeepingRun, run_id) if run_id else None
+    try:
+        create_rule(
+            db,
+            scope=payload.scope,
+            match_text=payload.match_text,
+            account_name=payload.account_name,
+            account_code=payload.account_code,
+            match_field=payload.match_field,
+            client_ref=run.client_ref if run else "",
+            work_item_ref=run.work_item_ref if run else "",
+            note=payload.note,
+            actor=actor,
+            source_run_id=run_id,
+            source_flag_id=flag_id,
+            source_entry_id=entry_id,
+        )
+    except RuleError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"The correction was not saved as a rule: {exc}",
+        ) from exc
 
 
 def _run_or_404(db: Session, run_id: int) -> BookkeepingRun:
@@ -288,6 +333,9 @@ def review_entry(
         detail={"run_id": entry.run_id, "note": payload.note[:500]},
         request=request,
     )
+    _learn_from(
+        db, payload.learn, actor=reviewer, run_id=entry.run_id, entry_id=entry.id
+    )
     db.commit()
     return JournalEntryRead.from_model(entry)
 
@@ -355,5 +403,6 @@ def resolve_flag(
         },
         request=request,
     )
+    _learn_from(db, payload.learn, actor=reviewer, run_id=flag.run_id, flag_id=flag.id)
     db.commit()
     return ReviewFlagRead.from_model(flag)
