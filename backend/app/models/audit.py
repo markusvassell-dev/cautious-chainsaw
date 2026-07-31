@@ -129,6 +129,15 @@ class AuditAction(str, enum.Enum):
     # `run.approved`, which records only that somebody said yes.
     FILE_SIGNED = "file.signed"
     FILE_SIGN_OFF_WITHDRAWN = "file.sign_off_withdrawn"
+
+    # --- The T2 layer -----------------------------------------------------
+    GIFI_MAPPED = "gifi.mapped"
+    CCA_POOL_UPDATED = "cca.pool_updated"
+    CCA_ROLLED_FORWARD = "cca.rolled_forward"
+    # A person deciding a reconciling item. Distinct from anything the system proposed.
+    SCHEDULE_ONE_CONFIRMED = "schedule_one.line_confirmed"
+    HST_RETURN_RECORDED = "hst.return_recorded"
+    TAX_RATE_UPDATED = "tax_rate.updated"
     # Distinct from `journal_entry.reviewed`: approving the model's work and changing it
     # are different acts, and a file review needs to tell them apart at a glance.
     JOURNAL_ENTRY_EDITED = "journal_entry.edited"

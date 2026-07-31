@@ -716,6 +716,7 @@ export interface Account {
   name: string;
   type: AccountType;
   gifi_code: string;
+  tax_role: TaxRole;
   is_active: boolean;
   notes: string;
 }
@@ -869,4 +870,143 @@ export interface RuleAllocation {
   account_code: string;
   account_name: string;
   percent: string;
+}
+
+// --- The T2 layer ---------------------------------------------------------
+
+export type TaxRole =
+  | 'none'
+  | 'shareholder_loan'
+  | 'hst_collected'
+  | 'hst_input_tax_credit'
+  | 'amortization'
+  | 'meals_and_entertainment'
+  | 'non_deductible';
+
+export const TAX_ROLE_LABEL: Record<TaxRole, string> = {
+  none: '—',
+  shareholder_loan: 'Shareholder loan',
+  hst_collected: 'HST collected',
+  hst_input_tax_credit: 'HST input tax credits',
+  amortization: 'Amortization',
+  meals_and_entertainment: 'Meals & entertainment',
+  non_deductible: 'Non-deductible',
+};
+
+export interface GifiSuggestion {
+  account_id: number;
+  account_code: string;
+  account_name: string;
+  current_code: string;
+  suggested_code: string;
+  suggested_label: string;
+}
+
+export interface GifiGroup {
+  code: string;
+  label: string;
+  schedule: string;
+  debit: string;
+  credit: string;
+  accounts: string[];
+}
+
+export interface GifiTrialBalance {
+  groups: GifiGroup[];
+  unmapped: string[];
+  total_debit: string;
+  total_credit: string;
+  balances: boolean;
+  is_complete: boolean;
+}
+
+export interface CcaPool {
+  id: number;
+  class_code: string;
+  description: string;
+  opening_ucc: string;
+  additions: string;
+  disposals: string;
+  rate_percent: string;
+  first_year_factor: string;
+  claim_override: string | null;
+  net_additions: string;
+  first_year_adjustment: string;
+  ucc_before_cca: string;
+  maximum_cca: string;
+  cca_claimed: string;
+  closing_ucc: string;
+  is_negative: boolean;
+  notes: string;
+}
+
+export interface ScheduleEight {
+  pools: CcaPool[];
+  opening_ucc: string;
+  additions: string;
+  disposals: string;
+  maximum_cca: string;
+  cca_claimed: string;
+  closing_ucc: string;
+  claimed_less_than_maximum: boolean;
+  negative_pool_classes: string[];
+  first_year_note: string;
+}
+
+export interface ScheduleOneItem {
+  id: number;
+  line_key: string;
+  label: string;
+  is_addition: boolean;
+  amount: string;
+  basis: string;
+  is_confirmed: boolean;
+  confirmed_by_email: string | null;
+  confirmed_at: string | null;
+  note: string;
+  guidance: string;
+}
+
+export interface ScheduleOne {
+  accounting_income: string;
+  additions: string;
+  deductions: string;
+  income_for_tax: string;
+  is_complete: boolean;
+  status: string;
+  unconfirmed_count: number;
+  items: ScheduleOneItem[];
+}
+
+export interface ShareholderLoanWatch {
+  checked: boolean;
+  reason: string;
+  summary: string;
+  has_debit_balance: boolean;
+  accounts: [string, string][];
+}
+
+export interface HstReconciliation {
+  checked: boolean;
+  reason: string;
+  summary: string;
+  agrees: boolean;
+  collected_filed: string;
+  itc_filed: string;
+  net_filed: string;
+  collected_books: string;
+  itc_books: string;
+  net_books: string;
+  difference: string;
+  returns: number;
+}
+
+export interface TaxRate {
+  id: number;
+  jurisdiction: string;
+  tax_year: number;
+  kind: 'general' | 'small_business';
+  rate_percent: string;
+  notes: string;
+  updated_at: string;
 }

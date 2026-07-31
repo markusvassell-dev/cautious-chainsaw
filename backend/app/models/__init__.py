@@ -34,6 +34,7 @@ from app.models.run import (
 )
 from app.models.setting import Setting
 from app.models.sign_off import SIGN_OFF_ORDER, RunSignOff, SignOffRole
+from app.models.tax import CcaPool, HstReturn, ScheduleOneItem, TaxRate, TaxRole
 from app.models.trial_balance import TrialBalance, TrialBalanceKind, TrialBalanceLine
 from app.models.user import Role, User, UserSession
 from app.models.work_item import SyncState, WorkItem
@@ -82,7 +83,12 @@ __all__ = [
     "RunSignOff",
     "SIGN_OFF_ORDER",
     "SignOffRole",
+    "CcaPool",
+    "HstReturn",
+    "ScheduleOneItem",
     "SyncState",
+    "TaxRate",
+    "TaxRole",
     "TemplateScope",
     "TrialBalance",
     "TrialBalanceKind",

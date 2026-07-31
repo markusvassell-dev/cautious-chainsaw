@@ -53,6 +53,7 @@ import {
 } from '../api/client';
 import { useAuth } from '../auth/AuthContext';
 import EntryEditor from '../components/EntryEditor';
+import RunTax from '../components/RunTax';
 import RunYearEnd from '../components/RunYearEnd';
 import PageHeader from '../components/PageHeader';
 
@@ -381,6 +382,10 @@ export default function Runs() {
               canManage={canManage}
               onEntriesChanged={() => void openRun(selectedRun)}
             />
+          </Box>
+
+          <Box sx={{ mb: 2 }}>
+            <RunTax run={selectedRun} canManage={canManage} />
           </Box>
 
           <Accordion defaultExpanded={openFlags.length > 0}>

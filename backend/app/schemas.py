@@ -18,6 +18,7 @@ from app.models.document import DocumentKind, DocumentSource
 from app.models.entry_template import TemplateScope
 from app.models.rule import MatchField, RuleScope
 from app.models.sign_off import SignOffRole
+from app.models.tax import TaxRole
 from app.models.user import Role
 from app.models.work_item import SyncState
 
@@ -992,6 +993,7 @@ class AccountRead(BaseModel):
     name: str
     type: AccountType
     gifi_code: str
+    tax_role: TaxRole
     is_active: bool
     notes: str
 
@@ -1001,6 +1003,7 @@ class AccountCreate(BaseModel):
     name: str = Field(min_length=1, max_length=300)
     type: AccountType
     gifi_code: str = Field(default="", max_length=10)
+    tax_role: TaxRole = TaxRole.NONE
     notes: str = ""
 
 
@@ -1009,6 +1012,7 @@ class AccountUpdate(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=300)
     type: AccountType | None = None
     gifi_code: str | None = Field(default=None, max_length=10)
+    tax_role: TaxRole | None = None
     is_active: bool | None = None
     notes: str | None = None
 
@@ -1371,3 +1375,268 @@ class SignOffRead(BaseModel):
 class SignOffRequest(BaseModel):
     role: SignOffRole
     note: str = ""
+
+
+# --- The T2 layer ---------------------------------------------------------
+
+
+class GifiCodeRead(BaseModel):
+    code: str
+    label: str
+    schedule: str
+
+
+class GifiGroupRead(BaseModel):
+    code: str
+    label: str
+    schedule: str
+    debit: Decimal
+    credit: Decimal
+    accounts: list[str]
+
+
+class GifiTrialBalanceRead(BaseModel):
+    groups: list[GifiGroupRead]
+    unmapped: list[str]
+    total_debit: Decimal
+    total_credit: Decimal
+    balances: bool
+    is_complete: bool
+
+    @classmethod
+    def from_model(cls, model) -> GifiTrialBalanceRead:
+        return cls(
+            groups=[
+                GifiGroupRead(
+                    code=group.code,
+                    label=group.label,
+                    schedule=group.schedule,
+                    debit=group.debit,
+                    credit=group.credit,
+                    accounts=group.accounts,
+                )
+                for group in model.groups
+            ],
+            unmapped=model.unmapped,
+            total_debit=model.total_debit,
+            total_credit=model.total_credit,
+            balances=model.balances,
+            is_complete=model.is_complete,
+        )
+
+
+class GifiSuggestionRead(BaseModel):
+    account_id: int
+    account_code: str
+    account_name: str
+    current_code: str
+    suggested_code: str
+    suggested_label: str
+
+
+class CcaPoolRead(BaseModel):
+    id: int
+    class_code: str
+    description: str
+    opening_ucc: Decimal
+    additions: Decimal
+    disposals: Decimal
+    rate_percent: Decimal
+    first_year_factor: Decimal
+    claim_override: Decimal | None
+    net_additions: Decimal
+    first_year_adjustment: Decimal
+    ucc_before_cca: Decimal
+    maximum_cca: Decimal
+    cca_claimed: Decimal
+    closing_ucc: Decimal
+    is_negative: bool
+    notes: str
+
+    @classmethod
+    def from_model(cls, model) -> CcaPoolRead:
+        return cls(
+            id=model.id,
+            class_code=model.class_code,
+            description=model.description,
+            opening_ucc=model.opening_ucc,
+            additions=model.additions,
+            disposals=model.disposals,
+            rate_percent=model.rate_percent,
+            first_year_factor=model.first_year_factor,
+            claim_override=model.claim_override,
+            net_additions=model.net_additions,
+            first_year_adjustment=model.first_year_adjustment,
+            ucc_before_cca=model.ucc_before_cca,
+            maximum_cca=model.maximum_cca,
+            cca_claimed=model.cca_claimed,
+            closing_ucc=model.closing_ucc,
+            is_negative=model.is_negative,
+            notes=model.notes,
+        )
+
+
+class ScheduleEightRead(BaseModel):
+    pools: list[CcaPoolRead]
+    opening_ucc: Decimal
+    additions: Decimal
+    disposals: Decimal
+    maximum_cca: Decimal
+    cca_claimed: Decimal
+    closing_ucc: Decimal
+    claimed_less_than_maximum: bool
+    negative_pool_classes: list[str]
+    first_year_note: str
+
+    @classmethod
+    def from_model(cls, model, note: str) -> ScheduleEightRead:
+        return cls(
+            pools=[CcaPoolRead.from_model(pool) for pool in model.pools],
+            opening_ucc=model.opening_ucc,
+            additions=model.additions,
+            disposals=model.disposals,
+            maximum_cca=model.maximum_cca,
+            cca_claimed=model.cca_claimed,
+            closing_ucc=model.closing_ucc,
+            claimed_less_than_maximum=model.claimed_less_than_maximum,
+            negative_pool_classes=[pool.class_code for pool in model.negative_pools],
+            first_year_note=note,
+        )
+
+
+class CcaPoolCreate(BaseModel):
+    class_code: str = Field(min_length=1, max_length=10)
+    period_id: int | None = None
+    description: str = ""
+    opening_ucc: Decimal = Decimal("0")
+    additions: Decimal = Decimal("0")
+    disposals: Decimal = Decimal("0")
+    rate_percent: Decimal | None = None
+    first_year_factor: Decimal = Decimal("0.5")
+
+
+class CcaPoolUpdate(BaseModel):
+    description: str | None = None
+    opening_ucc: Decimal | None = None
+    additions: Decimal | None = None
+    disposals: Decimal | None = None
+    rate_percent: Decimal | None = None
+    first_year_factor: Decimal | None = None
+    #: Null clears the override and claims the maximum again.
+    claim_override: Decimal | None = None
+    clear_override: bool = False
+    notes: str | None = None
+
+
+class ScheduleOneItemRead(BaseModel):
+    id: int
+    line_key: str
+    label: str
+    is_addition: bool
+    amount: Decimal
+    basis: str
+    is_confirmed: bool
+    confirmed_by_email: str | None
+    confirmed_at: datetime | None
+    note: str
+    guidance: str
+
+    @classmethod
+    def from_model(cls, model, guidance: str = "") -> ScheduleOneItemRead:
+        return cls(
+            id=model.id,
+            line_key=model.line_key,
+            label=model.label,
+            is_addition=model.is_addition,
+            amount=model.amount,
+            basis=model.basis,
+            is_confirmed=model.is_confirmed,
+            confirmed_by_email=model.confirmed_by.email if model.confirmed_by else None,
+            confirmed_at=model.confirmed_at,
+            note=model.note,
+            guidance=guidance,
+        )
+
+
+class ScheduleOneRead(BaseModel):
+    """The reconciliation. Confirmed and unconfirmed are reported apart on purpose."""
+
+    accounting_income: Decimal
+    additions: Decimal
+    deductions: Decimal
+    income_for_tax: Decimal
+    is_complete: bool
+    status: str
+    unconfirmed_count: int
+    items: list[ScheduleOneItemRead]
+
+
+class ScheduleOneConfirm(BaseModel):
+    amount: Decimal | None = None
+    note: str = ""
+
+
+class ShareholderLoanRead(BaseModel):
+    checked: bool
+    reason: str
+    summary: str
+    has_debit_balance: bool
+    accounts: list[tuple[str, Decimal]]
+
+
+class HstReconciliationRead(BaseModel):
+    checked: bool
+    reason: str
+    summary: str
+    agrees: bool
+    collected_filed: Decimal
+    itc_filed: Decimal
+    net_filed: Decimal
+    collected_books: Decimal
+    itc_books: Decimal
+    net_books: Decimal
+    difference: Decimal
+    returns: int
+
+
+class HstReturnCreate(BaseModel):
+    period_id: int | None = None
+    label: str = Field(default="", max_length=120)
+    period_start: date | None = None
+    period_end: date | None = None
+    collected_filed: Decimal = Decimal("0")
+    itc_filed: Decimal = Decimal("0")
+    notes: str = ""
+
+
+class HstReturnRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    label: str
+    period_start: date | None
+    period_end: date | None
+    collected_filed: Decimal
+    itc_filed: Decimal
+    net_filed: Decimal
+    notes: str
+
+
+class TaxRateRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    jurisdiction: str
+    tax_year: int
+    kind: str
+    rate_percent: Decimal
+    notes: str
+    updated_at: datetime
+
+
+class TaxRateUpsert(BaseModel):
+    jurisdiction: str = Field(min_length=2, max_length=20)
+    tax_year: int = Field(ge=2000, le=2100)
+    kind: str = Field(pattern="^(general|small_business)$")
+    rate_percent: Decimal = Field(ge=0, le=100)
+    notes: str = ""

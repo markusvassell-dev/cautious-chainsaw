@@ -41,6 +41,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ACCOUNT_TYPE_LABEL,
   api,
+  TAX_ROLE_LABEL,
   formatMoney,
   hasRole,
   type Account,
@@ -416,6 +417,7 @@ export default function Books() {
                       <TableCell>Account</TableCell>
                       <TableCell>Type</TableCell>
                       <TableCell>GIFI</TableCell>
+                      <TableCell>Tax role</TableCell>
                     </TableRow>
                   </TableHead>
                   <TableBody>
@@ -425,6 +427,17 @@ export default function Books() {
                         <TableCell>{account.name}</TableCell>
                         <TableCell>{ACCOUNT_TYPE_LABEL[account.type]}</TableCell>
                         <TableCell>{account.gifi_code || '—'}</TableCell>
+                        <TableCell>
+                          {account.tax_role === 'none' ? (
+                            '—'
+                          ) : (
+                            <Chip
+                              size="small"
+                              variant="outlined"
+                              label={TAX_ROLE_LABEL[account.tax_role]}
+                            />
+                          )}
+                        </TableCell>
                       </TableRow>
                     ))}
                   </TableBody>

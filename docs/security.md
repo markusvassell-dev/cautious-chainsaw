@@ -318,6 +318,51 @@ balance, are the flags resolved, do the opening balances tie — and a partner s
 not make unbalanced entries balance. Mixing the two would let a signature paper over a
 failing check, which is the opposite of what a signature is for.
 
+## What the T2 layer refuses to decide
+
+The tax layer is the place where an "AI bookkeeping" system would be most tempted to overstep,
+so the boundary is drawn in code rather than in a policy.
+
+**Arithmetic is automated. Judgement is not.** A UCC continuity, a trial balance grouped by
+GIFI code, and HST filed against HST per the books are arithmetic on known figures — getting
+one wrong is a mistake, not an opinion, so the system does them. Whether a meal is caught by
+s.67.1, whether a shareholder loan falls inside the s.15(2) window, what CCA to claim this
+year — these have filing consequences. For those the system lays out the worksheet, proposes
+a candidate figure with a note saying which account it came from, adds the column up, and
+stops.
+
+`ScheduleOneItem.is_confirmed` is what carries that distinction, and it is load-bearing.
+A proposed amount is a suggestion with an account reference attached; a confirmed amount is
+the accountant's figure. They are never rendered as the same thing: an unconfirmed line is
+visibly unconfirmed, the total is labelled *provisional* until every line with a figure on
+it has been confirmed, and the Excel package writes "NOT CONFIRMED" against each one.
+Re-proposing never overwrites a confirmed line — once a person has put their figure on the
+worksheet, nothing recomputes it away.
+
+Three related refusals:
+
+- **A CCA claim is not maximised for you.** Claiming less than the maximum is an ordinary,
+  deliberate decision — a corporation with a loss usually claims nil to preserve the UCC —
+  so the claim is stored separately from the maximum and defaults to it rather than being
+  fixed at it. A claim *above* the maximum is capped, because that is an error and not a
+  decision.
+- **The two watches report, they do not characterise.** A shareholder loan in debit names
+  s.15(2) and s.80.4 and says what to check; it does not say whether either applies, which
+  depends on when the amounts arose. An HST difference is stated with its likely causes,
+  not with a conclusion.
+- **Tax rates are reference data the firm maintains, not a calculation.** Nothing computes
+  a provision from them. Rates change most years and vary by province, and a rate hardcoded
+  in an application is wrong the moment a budget passes; they are here so the person doing
+  that work has the firm's own agreed figures to hand. Admins edit them, staff read them.
+
+The first-year CCA factor is stored per pool for the same reason. The half-year rule's
+replacement, the Accelerated Investment Incentive, is being phased out on a legislated
+schedule, and **this system does not track that schedule** — the note beside Schedule 8 says
+so on screen rather than leaving somebody to assume it does.
+
+Nothing in this layer changes who can see what: the same role checks and the same audit
+events apply, and none of it is ever sent to a client.
+
 ## Known gaps
 
 Every phase in the roadmap is built, so these are open items rather than scheduled work.
@@ -329,6 +374,8 @@ Every phase in the roadmap is built, so these are open items rather than schedul
 | Automatic retention expiry | Deletion is on request. Nothing ages data out on its own, so a firm with a stated retention period has to enforce it by hand. |
 | Firm-wide rule text | A firm-wide rule's match text is written by a reviewer looking at one client's transactions, so it can carry that client's detail into every other client's prompt. Admin approval is the control; a reviewer approving one should read it with that in mind. |
 | Optional MFA | Spec item 7 lists it as a later addition. Not built. |
+| GIFI code list is a working subset | `app/services/gifi.py` carries the codes a typical owner-managed CCPC needs, not the CRA's full index. Any four-digit code can be entered by hand, so this constrains suggestions rather than filings — but an unusual mapping should be checked against the CRA's own index. |
+| Accelerated Investment Incentive phase-out | Not tracked. The first-year factor is per pool and defaults to the half-year rule; the on-screen note says the schedule is the accountant's to check. |
 | Karbon upload and webhooks | Unverified against a real tenant — see `docs/karbon-capabilities.md`. The code reports `unsupported` rather than guessing. |
 
 ## Reporting

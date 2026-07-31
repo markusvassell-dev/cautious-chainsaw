@@ -45,7 +45,16 @@ from app.models.fiscal import FiscalPeriod
 from app.models.prior_year import PriorYearPackage
 from app.models.run import BookkeepingRun, FlagStatus
 from app.output.safe_text import spreadsheet_safe
+from app.services.cca import schedule_eight
 from app.services.clients import effective_settings
+from app.services.gifi import build as build_gifi
+from app.services.schedule_one import (
+    hst_reconciliation,
+    shareholder_loan_watch,
+)
+from app.services.schedule_one import (
+    reconciliation as schedule_one,
+)
 from app.services.sign_off import summary as sign_off_summary
 from app.services.trial_balance import build_working, tie_out
 from app.services.variance import compare as compare_variance
@@ -149,6 +158,8 @@ def build_workbook(db: Session, run: BookkeepingRun, validation: dict) -> bytes:
     # Resolved here rather than passed in: the thresholds are a property of the client,
     # and every caller of this function would otherwise have to look them up first.
     _prior_year_variance(workbook, db, run, effective_settings(db, run.client_ref))
+    _gifi_trial_balance(workbook, db, run)
+    _tax_worksheets(workbook, db, run)
     _missing_items(workbook, db, run)
     _ai_decision_log(workbook, run)
     _human_review_notes(workbook, run)
@@ -338,6 +349,176 @@ def _prior_year_variance(
 
     if not report.flagged:
         sheet.cell(row=5, column=2, value="Nothing crossed the threshold.")
+
+    _autosize(sheet)
+
+
+def _gifi_trial_balance(workbook: Workbook, db: Session, run: BookkeepingRun) -> None:
+    """The adjusted trial balance restated by GIFI code.
+
+    This is the sheet that goes into the tax software. Unmapped accounts are listed at the
+    bottom rather than dropped: a GIFI total that silently excludes three accounts is worse
+    than one that names them.
+    """
+    sheet = _sheet(workbook, "9. GIFI trial balance")
+    report = build_gifi(db, run)
+
+    _write_headers(sheet, ["GIFI", "Description", "Schedule", "Debit", "Credit", "Accounts"])
+    row = 2
+    for group in report.groups:
+        sheet.cell(row=row, column=1, value=group.code)
+        sheet.cell(row=row, column=2, value=group.label)
+        sheet.cell(row=row, column=3, value=group.schedule)
+        for offset, amount in enumerate((group.debit, group.credit), start=4):
+            cell = sheet.cell(row=row, column=offset, value=_money(amount))
+            cell.number_format = MONEY_FORMAT
+        sheet.cell(row=row, column=6, value=", ".join(group.accounts[:6]))
+        row += 1
+
+    if report.groups:
+        sheet.cell(row=row, column=2, value="Total").font = Font(bold=True)
+        for offset, amount in enumerate((report.total_debit, report.total_credit), start=4):
+            cell = sheet.cell(row=row, column=offset, value=_money(amount))
+            cell.number_format = MONEY_FORMAT
+            cell.font = Font(bold=True)
+        row += 2
+
+    if report.unmapped:
+        sheet.cell(
+            row=row,
+            column=1,
+            value=(
+                f"{len(report.unmapped)} account(s) have no GIFI code and are NOT "
+                "included in the totals above:"
+            ),
+        ).font = Font(bold=True)
+        row += 1
+        for label in report.unmapped:
+            sheet.cell(row=row, column=2, value=label)
+            row += 1
+    elif report.groups:
+        sheet.cell(row=row, column=1, value="Every account with a balance carries a GIFI code.")
+
+    _autosize(sheet)
+
+
+def _tax_worksheets(workbook: Workbook, db: Session, run: BookkeepingRun) -> None:
+    """Schedule 8, Schedule 1, and the two year-end watches.
+
+    Every figure here is either arithmetic or something a person confirmed. Where a
+    Schedule 1 line has not been confirmed it says so on the row, because a provisional
+    total presented as a final one is the single most misleading thing this workbook
+    could contain.
+    """
+    period = _run_period(db, run)
+    sheet = _sheet(workbook, "10. Tax worksheets")
+    row = 1
+
+    # --- Schedule 8 -------------------------------------------------------
+    schedule = schedule_eight(db, run.client_ref, period)
+    sheet.cell(row=row, column=1, value="Schedule 8 — capital cost allowance").font = Font(
+        bold=True, size=12
+    )
+    row += 1
+    if not schedule.pools:
+        sheet.cell(row=row, column=1, value="No CCA pools are set up for this period.")
+        row += 2
+    else:
+        _write_headers(
+            sheet,
+            [
+                "Class", "Opening UCC", "Additions", "Disposals",
+                "Rate %", "Maximum", "Claimed", "Closing UCC",
+            ],
+            row=row,
+        )
+        row += 1
+        for pool in schedule.pools:
+            sheet.cell(row=row, column=1, value=pool.class_code)
+            amounts = (
+                pool.opening_ucc, pool.additions, pool.disposals,
+                None, pool.maximum_cca, pool.cca_claimed, pool.closing_ucc,
+            )
+            for offset, amount in enumerate(amounts, start=2):
+                if amount is None:
+                    sheet.cell(row=row, column=offset, value=float(pool.rate_percent))
+                    continue
+                cell = sheet.cell(row=row, column=offset, value=_money(amount))
+                cell.number_format = MONEY_FORMAT
+            row += 1
+        sheet.cell(row=row, column=1, value="Total").font = Font(bold=True)
+        for offset, amount in (
+            (2, schedule.opening_ucc), (6, schedule.maximum_cca),
+            (7, schedule.cca_claimed), (8, schedule.closing_ucc),
+        ):
+            cell = sheet.cell(row=row, column=offset, value=_money(amount))
+            cell.number_format = MONEY_FORMAT
+            cell.font = Font(bold=True)
+        row += 1
+        if schedule.claimed_less_than_maximum:
+            sheet.cell(
+                row=row,
+                column=1,
+                value=(
+                    "Less than the maximum is being claimed — a deliberate decision, "
+                    "recorded here."
+                ),
+            )
+            row += 1
+        row += 1
+
+    # --- Schedule 1 -------------------------------------------------------
+    report = schedule_one(db, run)
+    heading = sheet.cell(
+        row=row, column=1, value="Schedule 1 — accounting income to income for tax"
+    )
+    heading.font = Font(bold=True, size=12)
+    row += 1
+    sheet.cell(row=row, column=1, value=report.status)
+    row += 2
+
+    row = _kv(
+        sheet, row, "Net income per the financial statements",
+        _money(report.accounting_income),
+    )
+    row += 1
+    _write_headers(sheet, ["Line", "Add / deduct", "Amount", "Confirmed", "Basis"], row=row)
+    row += 1
+    for item in report.items:
+        sheet.cell(row=row, column=1, value=item.label)
+        sheet.cell(row=row, column=2, value="add" if item.is_addition else "deduct")
+        cell = sheet.cell(row=row, column=3, value=_money(item.amount))
+        cell.number_format = MONEY_FORMAT
+        sheet.cell(
+            row=row,
+            column=4,
+            value=(
+                f"{item.confirmed_by.email}" if item.is_confirmed and item.confirmed_by
+                else "yes" if item.is_confirmed
+                else "NOT CONFIRMED" if item.amount else ""
+            ),
+        )
+        sheet.cell(row=row, column=5, value=item.basis)
+        row += 1
+
+    row += 1
+    row = _kv(sheet, row, "Additions", _money(report.additions))
+    row = _kv(sheet, row, "Deductions", _money(report.deductions))
+    total = sheet.cell(row=row, column=1, value="Income for tax purposes")
+    total.font = Font(bold=True)
+    amount = sheet.cell(row=row, column=2, value=_money(report.income_for_tax))
+    amount.font = Font(bold=True)
+    amount.number_format = MONEY_FORMAT
+    row += 2
+
+    # --- The two watches --------------------------------------------------
+    sheet.cell(row=row, column=1, value="Year-end watches").font = Font(bold=True, size=12)
+    row += 1
+    sheet.cell(row=row, column=1, value="Shareholder loan").font = Font(bold=True)
+    sheet.cell(row=row, column=2, value=shareholder_loan_watch(db, run).summary)
+    row += 1
+    sheet.cell(row=row, column=1, value="HST").font = Font(bold=True)
+    sheet.cell(row=row, column=2, value=hst_reconciliation(db, run).summary)
 
     _autosize(sheet)
 
@@ -700,7 +881,7 @@ def _missing_items(workbook: Workbook, db: Session, run: BookkeepingRun) -> None
     because this system never does. A missing item that nobody has asked for is a different
     situation from one that has been chased, and the workbook should not blur them.
     """
-    sheet = _sheet(workbook, "9. Missing items")
+    sheet = _sheet(workbook, "11. Missing items")
     headers = ["Item", "Period", "Requested from client", "Assigned to", "Raised"]
     _write_headers(sheet, headers)
 
@@ -747,7 +928,7 @@ def _missing_items(workbook: Workbook, db: Session, run: BookkeepingRun) -> None
 
 def _ai_decision_log(workbook: Workbook, run: BookkeepingRun) -> None:
     """Spec safeguard 2, field for field."""
-    sheet = _sheet(workbook, "10. AI decision log")
+    sheet = _sheet(workbook, "12. AI decision log")
     headers = [
         "Subject", "Decision", "Reasoning", "Basis (prior year or rule)",
         "Source document", "Confidence", "Automatic or human-approved", "Reviewed",
@@ -785,7 +966,7 @@ def _human_review_notes(workbook: Workbook, run: BookkeepingRun) -> None:
     file, which is the firm's own record of the engagement — it is not sent to the client,
     and the flag content is written for a colleague.
     """
-    sheet = _sheet(workbook, "11. Human review notes")
+    sheet = _sheet(workbook, "13. Human review notes")
     headers = [
         "Type", "Blocking", "Title", "Detail", "Suggested action", "Source document",
         "Confidence", "State", "Resolved by", "Resolution",
@@ -838,7 +1019,7 @@ def _human_review_notes(workbook: Workbook, run: BookkeepingRun) -> None:
 
 
 def _validation_checks(workbook: Workbook, validation: dict) -> None:
-    sheet = _sheet(workbook, "12. Validation checks")
+    sheet = _sheet(workbook, "14. Validation checks")
     sheet.cell(row=1, column=1, value="Validation").font = _TITLE_FONT
 
     passed = bool(validation.get("passed"))
@@ -867,7 +1048,7 @@ def _validation_checks(workbook: Workbook, validation: dict) -> None:
 
 
 def _final_summary(workbook: Workbook, run: BookkeepingRun, validation: dict) -> None:
-    sheet = _sheet(workbook, "13. Final summary")
+    sheet = _sheet(workbook, "15. Final summary")
     sheet.cell(row=1, column=1, value="Final summary").font = _TITLE_FONT
 
     row = 3

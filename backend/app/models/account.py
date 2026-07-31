@@ -11,9 +11,11 @@ engine is given the client's real accounts and has to choose one, which means a 
 answer is a wrong choice among known options — reviewable, correctable, and learnable as a
 rule — rather than a plausible new string nobody can trace.
 
-`gifi_code` is here but unused for now. T2 requires every account to carry a GIFI code for
-schedules 100, 125 and 141, and putting the column in at the point the chart is created
-costs nothing, whereas retrofitting it later means re-importing every client's chart.
+Two tax fields hang off each account. `gifi_code` is what a T2 actually files financial
+statements as — schedules 100 and 125 are the chart, restated by GIFI code. `tax_role`
+identifies the handful of accounts whose *identity* matters rather than their name: the
+shareholder loan, the HST accounts, amortization. Tagging one turns on the check that
+depends on it, so an untagged chart gets fewer suggestions rather than wrong ones.
 """
 
 from __future__ import annotations
@@ -25,6 +27,7 @@ from sqlalchemy import DateTime, Enum, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db import Base
+from app.models.tax import TaxRole
 
 
 def utcnow() -> datetime:
@@ -75,8 +78,18 @@ class Account(Base):
         Enum(AccountType, native_enum=False, length=20), nullable=False
     )
 
-    #: T2 schedules 100/125/141. Empty until the GIFI work lands.
+    #: T2 schedules 100 and 125. Any four digits; see `app/services/gifi.py`.
     gifi_code: Mapped[str] = mapped_column(String(10), default="", nullable=False)
+
+    #: What this account is for tax purposes, where that is not obvious from its name.
+    #: Tagging turns on the checks that depend on it — the s.15(2) shareholder-loan watch,
+    #: the HST reconciliation, the Schedule 1 add-back proposals — so an untagged chart
+    #: simply gets fewer suggestions rather than wrong ones.
+    tax_role: Mapped[TaxRole] = mapped_column(
+        Enum(TaxRole, native_enum=False, length=30),
+        default=TaxRole.NONE,
+        nullable=False,
+    )
 
     #: An account that is no longer used but must keep existing, because prior-year
     #: figures and old entries still reference it. Deleting it would orphan history.

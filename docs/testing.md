@@ -120,6 +120,47 @@ stopped from doing the thing that would be wrong":
 The AND-versus-OR logic in the variance threshold was mutation-checked: flipping it to OR
 fails two tests, so the intersection is genuinely asserted rather than incidentally true.
 
+## T2: GIFI, CCA, Schedule 1, and the two watches
+
+`test_t2.py`. The line these tests are really defending is the one between arithmetic and
+judgement — the spec's first safeguard says the system must not reach tax conclusions, and
+several of these tests exist only to prove it still does not.
+
+- **GIFI** — a four-digit code outside the built-in subset is accepted, because the subset
+  is a convenience and refusing an unlisted code would make the tool weaker than a sheet of
+  paper; a suggestion never crosses schedules, so a balance-sheet account cannot be handed
+  an income-statement code however its name reads; the longest matching hint wins, so
+  "interest income" beats "interest"; suggestions are offered and never applied; and an
+  unmapped account is *listed* rather than dropped or swept into a catch-all, because a
+  total that silently excludes three accounts is worse than one that names them.
+- **CCA** — the continuity foots (opening + additions − disposals − claim = closing); the
+  half-year rule halves net additions and not the whole pool; a claim above the maximum is
+  capped rather than accepted, since that is an error and not a decision; a nil claim is
+  honoured and preserves the UCC, which is what a corporation with a loss actually wants;
+  disposals exceeding the pool are reported as negative rather than characterised as
+  recapture; and the roll-forward is idempotent, so running it twice does not double a
+  pool's opening balance.
+- **Schedule 1** — proposals never overwrite a confirmed line, proved by confirming an
+  amount by hand and re-proposing over it; meals are proposed at half with the s.67.1
+  guidance attached; the CCA line is pulled from Schedule 8 rather than re-derived; a line
+  with no tagged account says how to fix itself instead of silently sitting at nil; the
+  reconciliation reports confirmed and unconfirmed totals separately; and nil lines are
+  excluded from the outstanding count, because demanding confirmation of every zero trains
+  people to confirm without looking.
+- **The two watches** — a shareholder loan in debit at year end is reported with the
+  s.15(2) and s.80.4 considerations named and *no* view taken on whether either applies;
+  HST per the books is reconciled to what was filed, with agreement and a difference both
+  asserted, and the difference is explained by likely cause rather than by conclusion.
+- **Tax rates** — reference data, editable by admins only; staff can read but not write,
+  which is asserted with two separate clients rather than one, since a shared TestClient
+  carries the admin's cookie and would make the 403 test vacuous.
+
+Two properties were mutation-checked. Removing the maximum-CCA cap fails the
+over-claim test rather than passing silently, and dropping the thousands separators from
+the money formatter fails both prose tests — the figures in a basis line and a watch
+summary sit beside a formatted column, and "3000.00" next to "3,000.00" reads as two
+different numbers.
+
 ## What is not covered
 
 - **No end-to-end test against real Karbon or a real model.** Both are stubbed. The Karbon
