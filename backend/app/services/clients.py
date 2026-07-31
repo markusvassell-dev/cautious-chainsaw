@@ -34,6 +34,9 @@ class EffectiveSettings:
     review_mode_source: str
     confidence_threshold: Decimal
     confidence_threshold_source: str
+    variance_threshold_amount: Decimal
+    variance_threshold_percent: Decimal
+    variance_source: str
     automation_paused: bool
     paused_reason: str
 
@@ -121,12 +124,38 @@ def effective_settings(
         threshold = Decimal(str(get_setting(db, "ai_confidence_threshold")))
         threshold_source = "firm default"
 
+    # The two variance thresholds resolve together and are reported with one source,
+    # because a client that sets one almost always means to set the pair — reporting
+    # "amount from the client, percent from the firm" would describe a state nobody chose.
+    variance_amount: Decimal | None = None
+    variance_percent: Decimal | None = None
+    variance_source = ""
+    if client is not None and (
+        client.variance_threshold_amount is not None
+        or client.variance_threshold_percent is not None
+    ):
+        variance_source = f"client {client.name or client.client_ref}"
+        if client.variance_threshold_amount is not None:
+            variance_amount = Decimal(str(client.variance_threshold_amount))
+        if client.variance_threshold_percent is not None:
+            variance_percent = Decimal(str(client.variance_threshold_percent))
+
+    if variance_amount is None:
+        variance_amount = Decimal(str(get_setting(db, "variance_threshold_amount")))
+        variance_source = variance_source or "firm default"
+    if variance_percent is None:
+        variance_percent = Decimal(str(get_setting(db, "variance_threshold_percent")))
+        variance_source = variance_source or "firm default"
+
     paused = bool(client and client.automation_paused)
     return EffectiveSettings(
         review_mode=review_mode,
         review_mode_source=review_source,
         confidence_threshold=threshold,
         confidence_threshold_source=threshold_source,
+        variance_threshold_amount=variance_amount,
+        variance_threshold_percent=variance_percent,
+        variance_source=variance_source,
         automation_paused=paused,
         paused_reason=(client.pause_reason if paused and client else ""),
     )

@@ -116,6 +116,12 @@ class Settings(BaseSettings):
     # Below this, a decision is flagged for human review (spec safeguard 3). Per-client
     # overrides live on the `clients` table; this is the firm-wide default.
     ai_confidence_threshold: float = 0.75
+
+    # How much an account has to move against the prior year before it is worth a look.
+    # A different question from AI confidence: this is about the size of a change, not
+    # about how sure the model was. Both have to be exceeded — see app/services/variance.py.
+    variance_threshold_amount: float = 1000.0
+    variance_threshold_percent: float = 10.0
     # Firm-wide review mode, overridable per client and per work item (spec item 3).
     default_review_mode: str = "human_review_when_flags"
 

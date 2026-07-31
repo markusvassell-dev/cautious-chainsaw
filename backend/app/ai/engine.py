@@ -58,9 +58,12 @@ from app.models.user import User
 from app.models.work_item import WorkItem
 from app.services.accounts import chart_for
 from app.services.accounts import resolve as resolve_account
-from app.services.clients import effective_settings, ensure_client
+from app.services.clients import EffectiveSettings, effective_settings, ensure_client
 from app.services.fiscal import open_period
 from app.services.prior_year import select_baseline
+from app.services.rules import (
+    allocate as allocate_rule,
+)
 from app.services.rules import (
     describe_for_prompt,
     live_rules,
@@ -73,6 +76,7 @@ from app.services.rules import (
 )
 from app.services.settings import automation_paused as firm_automation_paused
 from app.services.validation import evaluate_run as evaluate_validation
+from app.services.variance import compare as compare_to_prior_year
 
 logger = logging.getLogger(__name__)
 
@@ -423,6 +427,7 @@ def _execute(
     # nobody verifies is a suggestion.
     flags.extend(_off_chart_flags(run, entries, chart))
     flags.extend(_out_of_period_flags(run, entries, period))
+    flags.extend(_variance_flags(db, run, resolved))
 
     for flag in flags[:MAX_FLAGS]:
         db.add(flag)
@@ -487,41 +492,36 @@ def _apply_rules_to_entry(
     not what a firm means when it corrects a classification and says "always book it this
     way". So the rule is applied here as well, deterministically.
 
+    Two shapes of rule:
+
+    * **Re-book** — the line keeps its amount and changes account.
+    * **Split** — one line becomes several, allocated by percentage. A phone bill that is
+      60% office and 40% shareholder is one transaction and two accounts, and no amount of
+      re-booking expresses that. The allocation is exact to the cent by construction, so a
+      split can never make an entry stop balancing.
+
     The correction is never silent. Each one writes an `AIDecision` with origin
-    HUMAN_CORRECTED naming the rule and the account it replaced, so the decision log shows
-    a person's earlier judgement overriding the model rather than an unexplained account
-    change.
+    HUMAN_CORRECTED naming the rule and what it replaced, so the decision log shows a
+    person's earlier judgement overriding the model rather than an unexplained change.
     """
     if not rules:
         return
 
-    for line in entry.lines:
-        rule = resolve_rule(rules, line.description, line.account_name)
-        if rule is None:
-            continue
-        if (
-            line.account_name.strip().lower() == rule.account_name.strip().lower()
-            and (not rule.account_code or line.account_code == rule.account_code)
-        ):
-            continue  # the model already got there
+    rebuilt: list[JournalLine] = []
+    replaced_any = False
 
-        previous_name, previous_code = line.account_name, line.account_code
-        line.account_name = rule.account_name
-        if rule.account_code:
-            line.account_code = rule.account_code
+    def record(rule: Rule, subject: str, decision: str, previous_code: str = "") -> None:
         record_rule_application(rule)
-
         db.add(
             AIDecision(
                 run_id=run.id,
-                subject=f"Rule applied: {line.account_name}",
-                decision=(
-                    f"Re-booked from {previous_name or 'an unnamed account'} to "
-                    f"{rule.account_name}."
-                ),
+                subject=subject[:400],
+                decision=decision,
                 reasoning=(
                     f"A {rule.scope_label} rule set by the firm matches this line: "
-                    f"{rule.match_field.value} contains {rule.match_text!r}."
+                    f"{rule.match_field.value} contains {rule.match_text!r}"
+                    + (f", {rule.condition_label}" if rule.condition_label else "")
+                    + "."
                     + (f" {rule.note}" if rule.note else "")
                 ),
                 basis=f"rule #{rule.id} v{rule.version} ({rule.scope_label})",
@@ -543,8 +543,70 @@ def _apply_rules_to_entry(
                 "run_id": run.id,
                 "scope": rule.scope.value,
                 "replaced_account_code": previous_code,
+                "split": rule.is_split,
             },
         )
+
+    for line in entry.lines:
+        # The gross value of the line is what an amount condition tests against; a line
+        # has one side or the other, never both.
+        gross = line.debit if line.debit else line.credit
+        rule = resolve_rule(rules, line.description, line.account_name, gross)
+
+        if rule is None:
+            rebuilt.append(line)
+            continue
+
+        if rule.is_split:
+            shares = allocate_rule(gross, rule.splits)
+            if not shares:
+                rebuilt.append(line)
+                continue
+            for split, share in shares:
+                rebuilt.append(
+                    JournalLine(
+                        account_code=str(split.get("account_code") or "")[:60],
+                        account_name=str(split.get("account_name") or "")[:300],
+                        debit=share if line.debit else Decimal("0.00"),
+                        credit=share if line.credit else Decimal("0.00"),
+                        description=line.description,
+                    )
+                )
+            replaced_any = True
+            record(
+                rule,
+                f"Rule applied: split {line.account_name or 'a line'}",
+                f"Split {gross} across "
+                + ", ".join(f"{split.get('account_name')} {share}" for split, share in shares)
+                + ".",
+                previous_code=line.account_code,
+            )
+            continue
+
+        already_right = line.account_name.strip().lower() == rule.account_name.strip().lower() and (
+            not rule.account_code or line.account_code == rule.account_code
+        )
+        if already_right:
+            rebuilt.append(line)
+            continue
+
+        previous_name, previous_code = line.account_name, line.account_code
+        line.account_name = rule.account_name
+        if rule.account_code:
+            line.account_code = rule.account_code
+        rebuilt.append(line)
+        record(
+            rule,
+            f"Rule applied: {line.account_name}",
+            f"Re-booked from {previous_name or 'an unnamed account'} to {rule.account_name}.",
+            previous_code=previous_code,
+        )
+
+    # Only rewrite the collection when a split actually changed its shape. Re-booking
+    # mutates the existing rows in place, and replacing the list for that would churn
+    # every line's identity for no reason.
+    if replaced_any:
+        entry.lines[:] = rebuilt
 
 
 def _period_label(period: FiscalPeriod | None) -> str:
@@ -922,6 +984,70 @@ def _out_of_period_flags(
                     "belongs to."
                 ),
                 is_blocking=True,
+            )
+        )
+    return flags
+
+
+def _variance_flags(
+    db: Session, run: BookkeepingRun, resolved: EffectiveSettings
+) -> list[ReviewFlag]:
+    """Flag accounts that moved materially against last year.
+
+    Spec item 9 asks for a structural comparison against the prior year, and the model is
+    told to raise `prior_year_variance` itself. This does it arithmetically as well,
+    because the model only sees the documents it was given: an account that moved $95,000
+    because a whole quarter's invoices never arrived is invisible in the documents and
+    obvious in the balances.
+
+    Not blocking. A large movement is usually a real thing that happened to the business,
+    and stopping the package for every one of them would make the flag worthless. It is
+    raised so a person looks and either explains it or does not.
+    """
+    report = compare_to_prior_year(
+        db,
+        run,
+        threshold_amount=resolved.variance_threshold_amount,
+        threshold_percent=resolved.variance_threshold_percent,
+    )
+    if not report.checked or not report.flagged:
+        return []
+
+    flags: list[ReviewFlag] = []
+    for line in report.flagged[:50]:
+        if line.is_new_account:
+            title = f"{line.account_name} is new this year ({line.current})"
+            previous = report.prior_label or "the prior year"
+            detail = (
+                f"There was no balance on this account in {previous}, and there is "
+                f"{line.current} now."
+            )
+        elif line.disappeared:
+            title = f"{line.account_name} has no balance this year (was {line.prior})"
+            detail = (
+                f"This account carried {line.prior} in "
+                f"{report.prior_label or 'the prior year'} and is nil now."
+            )
+        else:
+            percent = f" ({line.percent}%)" if line.percent is not None else ""
+            title = f"{line.account_name} moved {line.change}{percent}"
+            detail = (
+                f"{report.prior_label or 'Prior year'}: {line.prior}. "
+                f"This year: {line.current}. Change: {line.change}{percent}."
+            )
+
+        flags.append(
+            ReviewFlag(
+                run_id=run.id,
+                kind=FlagKind.PRIOR_YEAR_VARIANCE,
+                title=title[:400],
+                detail=detail,
+                suggestion=(
+                    "Check this is a real change in the business rather than a "
+                    "misposting or a missing document, and note the explanation."
+                ),
+                # Deliberately not blocking: see the docstring.
+                is_blocking=False,
             )
         )
     return flags

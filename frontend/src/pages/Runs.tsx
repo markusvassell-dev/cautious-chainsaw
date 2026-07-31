@@ -53,6 +53,7 @@ import {
 } from '../api/client';
 import { useAuth } from '../auth/AuthContext';
 import EntryEditor from '../components/EntryEditor';
+import RunYearEnd from '../components/RunYearEnd';
 import PageHeader from '../components/PageHeader';
 
 const STATUS: Record<RunStatus, { label: string; color: 'default' | 'info' | 'warning' | 'success' | 'error' }> = {
@@ -373,6 +374,14 @@ export default function Runs() {
           </Typography>
 
           <Divider sx={{ my: 2 }} />
+
+          <Box sx={{ mb: 2 }}>
+            <RunYearEnd
+              run={selectedRun}
+              canManage={canManage}
+              onEntriesChanged={() => void openRun(selectedRun)}
+            />
+          </Box>
 
           <Accordion defaultExpanded={openFlags.length > 0}>
             <AccordionSummary expandIcon={<ExpandMoreIcon />}>

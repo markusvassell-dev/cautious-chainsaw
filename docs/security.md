@@ -302,6 +302,22 @@ on the person who carried it out.
 Exporting the audit history is itself audited. An export copies the firm's whole record of
 who did what into a file that leaves the system.
 
+## Who signed the file
+
+`run.approved_by` records that somebody said yes. A file also records *which* people acted
+in *which* capacities: preparer, reviewer, partner, each with a date and an optional note.
+
+One person cannot hold two capacities on the same run — a review you performed on your own
+work is not a review, and letting one login satisfy both would make the file assert
+something that did not happen. A sign-off is withdrawn deliberately, by the person who
+signed or by an administrator, and the withdrawal is audited; nobody else can quietly take
+a partner's name off a file that has already gone out.
+
+Sign-off deliberately does **not** gate upload. The gate is about the work — does it
+balance, are the flags resolved, do the opening balances tie — and a partner signature does
+not make unbalanced entries balance. Mixing the two would let a signature paper over a
+failing check, which is the opposite of what a signature is for.
+
 ## Known gaps
 
 Every phase in the roadmap is built, so these are open items rather than scheduled work.

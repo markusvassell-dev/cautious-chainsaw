@@ -26,8 +26,9 @@ from __future__ import annotations
 
 import enum
 from datetime import UTC, datetime
+from decimal import Decimal
 
-from sqlalchemy import DateTime, Enum, ForeignKey, Index, Integer, String, Text
+from sqlalchemy import JSON, DateTime, Enum, ForeignKey, Index, Integer, Numeric, String, Text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db import Base
@@ -103,6 +104,21 @@ class Rule(Base):
     account_code: Mapped[str] = mapped_column(String(60), default="", nullable=False)
     note: Mapped[str] = mapped_column(Text, default="", nullable=False)
 
+    # --- Conditions -------------------------------------------------------
+    # A rule that fires on every match is often too blunt. "Book Staples to office
+    # supplies" is right for a £40 receipt and wrong for a £4,000 one that is capital.
+    # Null means unbounded at that end.
+    min_amount: Mapped[Decimal | None] = mapped_column(Numeric(18, 2), nullable=True)
+    max_amount: Mapped[Decimal | None] = mapped_column(Numeric(18, 2), nullable=True)
+
+    # --- Splits -----------------------------------------------------------
+    # A phone bill that is 60% office and 40% shareholder personal is one transaction and
+    # two accounts, and it recurs every month for years. Stored as JSON because the
+    # allocations are only ever read as a set and never queried individually:
+    #     [{"account_code": "6300", "account_name": "Telephone", "percent": 60}, ...]
+    # Empty means the rule books the whole amount to `account_name`, as before.
+    allocations: Mapped[list | None] = mapped_column(JSON, nullable=True)
+
     status: Mapped[RuleStatus] = mapped_column(
         Enum(RuleStatus, native_enum=False, length=20),
         default=RuleStatus.ACTIVE,
@@ -164,15 +180,54 @@ class Rule(Base):
             return f"client {self.client_ref}"
         return "firm-wide"
 
-    def matches(self, description: str, account_name: str) -> bool:
-        """Whether this rule applies to one journal line."""
+    def matches(
+        self, description: str, account_name: str, amount: Decimal | None = None
+    ) -> bool:
+        """Whether this rule applies to one journal line.
+
+        `amount` is the line's gross value. Passing None means "no amount to test", and a
+        rule with an amount condition then does *not* match — a condition that silently
+        stops applying when the caller forgets to supply the figure would be worse than
+        one that refuses to guess.
+        """
         if not self.match_text:
             return False
         needle = self.match_text.strip().lower()
         haystack = (
             description if self.match_field is MatchField.DESCRIPTION else account_name
         )
-        return needle in (haystack or "").lower()
+        if needle not in (haystack or "").lower():
+            return False
+
+        if self.min_amount is None and self.max_amount is None:
+            return True
+        if amount is None:
+            return False
+        if self.min_amount is not None and amount < self.min_amount:
+            return False
+        if self.max_amount is not None and amount > self.max_amount:
+            return False
+        return True
+
+    @property
+    def splits(self) -> list[dict]:
+        """The allocations, as a clean list. Empty when the rule books to one account."""
+        return [item for item in (self.allocations or []) if isinstance(item, dict)]
+
+    @property
+    def is_split(self) -> bool:
+        return len(self.splits) > 1
+
+    @property
+    def condition_label(self) -> str:
+        """How the amount condition reads to a person, or "" when there is none."""
+        if self.min_amount is not None and self.max_amount is not None:
+            return f"between {self.min_amount} and {self.max_amount}"
+        if self.min_amount is not None:
+            return f"over {self.min_amount}"
+        if self.max_amount is not None:
+            return f"under {self.max_amount}"
+        return ""
 
     def __repr__(self) -> str:  # pragma: no cover - debugging aid
         return f"<Rule {self.id} v{self.version} {self.scope.value} {self.match_text!r}>"

@@ -15,6 +15,7 @@ from app.models.client import Client, ReviewMode
 from app.models.client_request import ClientRequest, ClientRequestStatus
 from app.models.deletion import DeletionRecord, DeletionScope
 from app.models.document import Document, DocumentKind, DocumentSource
+from app.models.entry_template import EntryTemplate, EntryTemplateLine, TemplateScope
 from app.models.fiscal import FiscalPeriod, PeriodStatus
 from app.models.output import OutputPackage, OutputState, UploadState
 from app.models.prior_year import PackageSource, PriorYearDocument, PriorYearPackage
@@ -32,6 +33,7 @@ from app.models.run import (
     RunStatus,
 )
 from app.models.setting import Setting
+from app.models.sign_off import SIGN_OFF_ORDER, RunSignOff, SignOffRole
 from app.models.trial_balance import TrialBalance, TrialBalanceKind, TrialBalanceLine
 from app.models.user import Role, User, UserSession
 from app.models.work_item import SyncState, WorkItem
@@ -54,6 +56,8 @@ __all__ = [
     "Document",
     "DocumentKind",
     "DocumentSource",
+    "EntryTemplate",
+    "EntryTemplateLine",
     "FiscalPeriod",
     "FlagKind",
     "FlagStatus",
@@ -75,7 +79,11 @@ __all__ = [
     "RuleStatus",
     "RunStatus",
     "Setting",
+    "RunSignOff",
+    "SIGN_OFF_ORDER",
+    "SignOffRole",
     "SyncState",
+    "TemplateScope",
     "TrialBalance",
     "TrialBalanceKind",
     "TrialBalanceLine",

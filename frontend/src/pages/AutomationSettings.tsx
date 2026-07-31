@@ -9,6 +9,7 @@ import {
   Chip,
   CircularProgress,
   Divider,
+  InputAdornment,
   MenuItem,
   Paper,
   Stack,
@@ -262,7 +263,18 @@ export default function AutomationSettings() {
                   inputProps={
                     setting.kind === 'fraction'
                       ? { min: 0, max: 1, step: 0.05 }
-                      : { min: 0, step: 5 }
+                      : setting.kind === 'money'
+                        ? { min: 0, step: 100 }
+                        : setting.kind === 'percent'
+                          ? { min: 0, step: 1 }
+                          : { min: 0, step: 5 }
+                  }
+                  InputProps={
+                    setting.kind === 'money'
+                      ? { startAdornment: <InputAdornment position="start">$</InputAdornment> }
+                      : setting.kind === 'percent'
+                        ? { endAdornment: <InputAdornment position="end">%</InputAdornment> }
+                        : undefined
                   }
                   value={drafts[setting.key] ?? ''}
                   onChange={(event) =>

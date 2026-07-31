@@ -63,6 +63,15 @@ class Client(Base):
         Enum(ReviewMode, native_enum=False, length=30), nullable=True
     )
     confidence_threshold: Mapped[float | None] = mapped_column(Numeric(4, 3), nullable=True)
+    # How far an account must move against last year before somebody looks at it. A
+    # different question from confidence, and one that varies enormously by client: a
+    # $1,000 swing is nothing to a manufacturer and a whole quarter to a consultancy.
+    variance_threshold_amount: Mapped[float | None] = mapped_column(
+        Numeric(18, 2), nullable=True
+    )
+    variance_threshold_percent: Mapped[float | None] = mapped_column(
+        Numeric(6, 2), nullable=True
+    )
 
     # --- Automation state (spec safeguard 4: pause / resume) --------------
     automation_paused: Mapped[bool] = mapped_column(default=False, nullable=False)

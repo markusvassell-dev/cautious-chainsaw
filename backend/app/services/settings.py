@@ -37,7 +37,7 @@ class SettingError(ValueError):
 class EditableSetting:
     key: str
     label: str
-    kind: str  # "review_mode" | "fraction" | "minutes" | "patterns" | "flag"
+    kind: str  # review_mode | fraction | minutes | patterns | flag | money | percent
     description: str
     env_var: str
 
@@ -64,6 +64,27 @@ EDITABLE: dict[str, EditableSetting] = {
                 "override it."
             ),
             env_var="AI_CONFIDENCE_THRESHOLD",
+        ),
+        EditableSetting(
+            key="variance_threshold_amount",
+            label="Prior-year variance: amount",
+            kind="money",
+            description=(
+                "How many dollars an account must move against last year before it is "
+                "flagged. Zero switches the amount test off."
+            ),
+            env_var="VARIANCE_THRESHOLD_AMOUNT",
+        ),
+        EditableSetting(
+            key="variance_threshold_percent",
+            label="Prior-year variance: percent",
+            kind="percent",
+            description=(
+                "And how far it must move in percentage terms. Both tests must be "
+                "exceeded, so a large account drifting 1% and a tiny account doubling "
+                "are both left alone. Zero switches the percentage test off."
+            ),
+            env_var="VARIANCE_THRESHOLD_PERCENT",
         ),
         EditableSetting(
             key="karbon_work_item_patterns",
@@ -114,6 +135,8 @@ def _env_default(key: str) -> Any:
         "karbon_work_item_patterns": list(settings.karbon_work_item_patterns),
         "prior_year_work_item_patterns": list(settings.prior_year_work_item_patterns),
         "missing_info_quiet_period_minutes": settings.missing_info_quiet_period_minutes,
+        "variance_threshold_amount": settings.variance_threshold_amount,
+        "variance_threshold_percent": settings.variance_threshold_percent,
         # There is no environment variable for the global pause: pausing the firm is an
         # operational act someone takes deliberately, not a deployment setting.
         "automation_paused": False,
@@ -156,6 +179,20 @@ def coerce(key: str, value: Any) -> Any:
             raise SettingError("The quiet period cannot be negative.")
         if number > 7 * 24 * 60:
             raise SettingError("A quiet period longer than a week is almost certainly a typo.")
+        return number
+
+    if definition.kind in ("money", "percent"):
+        try:
+            number = float(value)
+        except (TypeError, ValueError) as exc:
+            raise SettingError(f"{definition.label} must be a number.") from exc
+        if number < 0:
+            raise SettingError(f"{definition.label} cannot be negative.")
+        if definition.kind == "percent" and number > 1000:
+            raise SettingError(
+                "A variance percentage over 1000% would flag almost nothing. "
+                "Set it to 0 to switch the percentage test off instead."
+            )
         return number
 
     if definition.kind == "patterns":

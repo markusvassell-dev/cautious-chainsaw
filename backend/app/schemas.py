@@ -15,7 +15,9 @@ from app.models.account import AccountType
 from app.models.client import ReviewMode
 from app.models.deletion import DeletionScope
 from app.models.document import DocumentKind, DocumentSource
+from app.models.entry_template import TemplateScope
 from app.models.rule import MatchField, RuleScope
+from app.models.sign_off import SignOffRole
 from app.models.user import Role
 from app.models.work_item import SyncState
 
@@ -611,6 +613,11 @@ class RuleFromCorrection(BaseModel):
     account_code: str = Field(default="", max_length=60)
     match_field: MatchField = MatchField.DESCRIPTION
     note: str = Field(default="", max_length=2000)
+    # Optional refinements. A rule with neither an amount condition nor allocations
+    # behaves exactly as it did before these existed.
+    min_amount: Decimal | None = None
+    max_amount: Decimal | None = None
+    allocations: list[RuleAllocationInput] = []
 
 
 class FlagResolveRequest(BaseModel):
@@ -701,6 +708,14 @@ class OutputDecisionRequest(BaseModel):
 # --- Rules and settings (Phase 6) -----------------------------------------
 
 
+class RuleAllocationInput(BaseModel):
+    """One slice of a split rule. Percentages are weights: 2 and 1 means two thirds."""
+
+    account_code: str = Field(default="", max_length=60)
+    account_name: str = Field(min_length=1, max_length=300)
+    percent: Decimal = Field(gt=0)
+
+
 class RuleRead(BaseModel):
     id: int
     scope: str
@@ -712,6 +727,11 @@ class RuleRead(BaseModel):
     account_name: str
     account_code: str
     note: str
+    min_amount: Decimal | None
+    max_amount: Decimal | None
+    condition_label: str
+    allocations: list[RuleAllocationInput]
+    is_split: bool
     status: str
     version: int
     supersedes_id: int | None
@@ -739,6 +759,13 @@ class RuleRead(BaseModel):
             account_name=model.account_name,
             account_code=model.account_code,
             note=model.note,
+            min_amount=model.min_amount,
+            max_amount=model.max_amount,
+            condition_label=model.condition_label,
+            allocations=[
+                RuleAllocationInput(**allocation) for allocation in model.splits
+            ],
+            is_split=model.is_split,
             status=model.status.value,
             version=model.version,
             supersedes_id=model.supersedes_id,
@@ -767,6 +794,11 @@ class RuleCreateRequest(BaseModel):
     source_run_id: int | None = None
     source_flag_id: int | None = None
     source_entry_id: int | None = None
+    # Optional refinements. A rule with neither an amount condition nor allocations
+    # behaves exactly as it did before these existed.
+    min_amount: Decimal | None = None
+    max_amount: Decimal | None = None
+    allocations: list[RuleAllocationInput] = []
 
 
 class RuleReviseRequest(BaseModel):
@@ -777,6 +809,11 @@ class RuleReviseRequest(BaseModel):
     account_code: str | None = Field(default=None, max_length=60)
     match_field: MatchField | None = None
     note: str | None = Field(default=None, max_length=2000)
+    # Optional refinements. A rule with neither an amount condition nor allocations
+    # behaves exactly as it did before these existed.
+    min_amount: Decimal | None = None
+    max_amount: Decimal | None = None
+    allocations: list[RuleAllocationInput] = []
 
 
 class RuleDecisionRequest(BaseModel):
@@ -1177,3 +1214,160 @@ class TieOutRead(BaseModel):
                 for line in model.differences
             ],
         )
+
+
+# --- Prior-year variance --------------------------------------------------
+
+
+class VarianceLineRead(BaseModel):
+    account_code: str
+    account_name: str
+    current: Decimal
+    prior: Decimal
+    change: Decimal
+    percent: Decimal | None
+    is_new_account: bool
+    disappeared: bool
+
+
+class VarianceReportRead(BaseModel):
+    checked: bool
+    reason: str
+    summary: str
+    prior_label: str
+    threshold_amount: Decimal
+    threshold_percent: Decimal
+    compared: int
+    flagged: list[VarianceLineRead]
+
+    @classmethod
+    def from_model(cls, model) -> VarianceReportRead:
+        return cls(
+            checked=model.checked,
+            reason=model.reason,
+            summary=model.summary,
+            prior_label=model.prior_label,
+            threshold_amount=model.threshold_amount,
+            threshold_percent=model.threshold_percent,
+            compared=model.compared,
+            flagged=[
+                VarianceLineRead(
+                    account_code=line.account_code,
+                    account_name=line.account_name,
+                    current=line.current,
+                    prior=line.prior,
+                    change=line.change,
+                    percent=line.percent,
+                    is_new_account=line.is_new_account,
+                    disappeared=line.disappeared,
+                )
+                for line in model.flagged
+            ],
+        )
+
+
+# --- Standard year-end entries --------------------------------------------
+
+
+class TemplateLineRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    account_code: str
+    account_name: str
+    debit: Decimal | None
+    credit: Decimal | None
+    description: str
+
+
+class TemplateLineInput(BaseModel):
+    account_code: str = Field(default="", max_length=60)
+    account_name: str = Field(default="", max_length=300)
+    #: Null means "the accountant fills this in when the template is applied".
+    debit: Decimal | None = None
+    credit: Decimal | None = None
+    description: str = ""
+
+
+class EntryTemplateRead(BaseModel):
+    id: int
+    scope: TemplateScope
+    client_ref: str
+    name: str
+    description: str
+    memo: str
+    is_active: bool
+    is_complete: bool
+    balances: bool
+    times_applied: int
+    last_applied_at: datetime | None
+    created_by_email: str | None
+    lines: list[TemplateLineRead]
+
+    @classmethod
+    def from_model(cls, model) -> EntryTemplateRead:
+        return cls(
+            id=model.id,
+            scope=model.scope,
+            client_ref=model.client_ref,
+            name=model.name,
+            description=model.description,
+            memo=model.memo,
+            is_active=model.is_active,
+            is_complete=model.is_complete,
+            balances=model.balances,
+            times_applied=model.times_applied,
+            last_applied_at=model.last_applied_at,
+            created_by_email=model.created_by.email if model.created_by else None,
+            lines=[TemplateLineRead.model_validate(line) for line in model.lines],
+        )
+
+
+class EntryTemplateCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=200)
+    scope: TemplateScope = TemplateScope.CLIENT
+    client_ref: str = ""
+    description: str = ""
+    memo: str = Field(default="", max_length=400)
+    lines: list[TemplateLineInput]
+
+
+class EntryTemplateUpdate(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=200)
+    description: str | None = None
+    memo: str | None = Field(default=None, max_length=400)
+    is_active: bool | None = None
+    lines: list[TemplateLineInput] | None = None
+
+
+class TemplateApplyRequest(BaseModel):
+    run_id: int
+    entry_date: str = Field(default="", max_length=20)
+
+
+class TemplateApplyRead(BaseModel):
+    entry: JournalEntryRead
+    warnings: list[str] = []
+
+
+# --- File sign-off --------------------------------------------------------
+
+
+class SignOffRead(BaseModel):
+    role: SignOffRole
+    signed_by_email: str
+    signed_at: datetime
+    note: str
+
+    @classmethod
+    def from_model(cls, model) -> SignOffRead:
+        return cls(
+            role=model.role,
+            signed_by_email=model.signed_by_email,
+            signed_at=model.signed_at,
+            note=model.note,
+        )
+
+
+class SignOffRequest(BaseModel):
+    role: SignOffRole
+    note: str = ""

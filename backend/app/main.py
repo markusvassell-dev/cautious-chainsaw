@@ -33,6 +33,7 @@ from app.api import (
     system,
     users,
     work_items,
+    yearend,
 )
 from app.config import get_settings
 from app.core.bootstrap import ensure_bootstrap_admin
@@ -116,6 +117,9 @@ protected = [
     ledger.periods_router,
     ledger.accounts_router,
     ledger.trial_balance_router,
+    yearend.templates_router,
+    yearend.sign_off_router,
+    yearend.variance_router,
     runs.router,
     runs.entries_router,
     runs.flags_router,

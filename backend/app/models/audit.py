@@ -122,6 +122,13 @@ class AuditAction(str, enum.Enum):
     ACCOUNT_DEACTIVATED = "account.deactivated"
     CHART_IMPORTED = "chart_of_accounts.imported"
     TRIAL_BALANCE_IMPORTED = "trial_balance.imported"
+    ENTRY_TEMPLATE_CREATED = "entry_template.created"
+    ENTRY_TEMPLATE_UPDATED = "entry_template.updated"
+    ENTRY_TEMPLATE_APPLIED = "entry_template.applied"
+    # Who prepared, reviewed and took responsibility for a file. Distinct from
+    # `run.approved`, which records only that somebody said yes.
+    FILE_SIGNED = "file.signed"
+    FILE_SIGN_OFF_WITHDRAWN = "file.sign_off_withdrawn"
     # Distinct from `journal_entry.reviewed`: approving the model's work and changing it
     # are different acts, and a file review needs to tell them apart at a glance.
     JOURNAL_ENTRY_EDITED = "journal_entry.edited"

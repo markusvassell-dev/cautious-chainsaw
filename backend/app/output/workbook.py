@@ -45,7 +45,10 @@ from app.models.fiscal import FiscalPeriod
 from app.models.prior_year import PriorYearPackage
 from app.models.run import BookkeepingRun, FlagStatus
 from app.output.safe_text import spreadsheet_safe
+from app.services.clients import effective_settings
+from app.services.sign_off import summary as sign_off_summary
 from app.services.trial_balance import build_working, tie_out
+from app.services.variance import compare as compare_variance
 
 logger = logging.getLogger(__name__)
 
@@ -136,13 +139,16 @@ def build_workbook(db: Session, run: BookkeepingRun, validation: dict) -> bytes:
         )
     )
 
-    _engagement_summary(workbook, run, client, package, validation)
+    _engagement_summary(workbook, db, run, client, package, validation)
     _source_files(workbook, documents)
     _prior_year_reference(workbook, db, package)
     _current_year_detail(workbook, run, documents)
     _account_classifications(workbook, run)
     _journal_entries(workbook, run)
     _working_trial_balance(workbook, db, run)
+    # Resolved here rather than passed in: the thresholds are a property of the client,
+    # and every caller of this function would otherwise have to look them up first.
+    _prior_year_variance(workbook, db, run, effective_settings(db, run.client_ref))
     _missing_items(workbook, db, run)
     _ai_decision_log(workbook, run)
     _human_review_notes(workbook, run)
@@ -272,6 +278,70 @@ def _working_trial_balance(workbook: Workbook, db: Session, run: BookkeepingRun)
     _autosize(sheet)
 
 
+def _prior_year_variance(
+    workbook: Workbook, db: Session, run: BookkeepingRun, resolved
+) -> None:
+    """What moved against last year, and by how much.
+
+    Spec item 9 asks for a comparison against the prior year. The engine raises flags for
+    the accounts that cross the threshold; this is the whole comparison, so a reviewer can
+    see what was examined rather than only what was complained about — the same reason the
+    validation sheet lists passing checks.
+    """
+    sheet = _sheet(workbook, "8. Prior-year variance")
+    report = compare_variance(
+        db,
+        run,
+        threshold_amount=resolved.variance_threshold_amount,
+        threshold_percent=resolved.variance_threshold_percent,
+    )
+
+    sheet.cell(row=1, column=1, value="Comparison").font = Font(bold=True)
+    sheet.cell(row=1, column=2, value=report.summary)
+    sheet.cell(row=2, column=1, value="Thresholds").font = Font(bold=True)
+    sheet.cell(
+        row=2,
+        column=2,
+        value=(
+            f"Flagged when an account moved at least {report.threshold_amount} "
+            f"AND at least {report.threshold_percent}%. Both must be exceeded."
+        ),
+    )
+
+    if not report.checked:
+        _autosize(sheet)
+        return
+
+    _write_headers(
+        sheet,
+        ["Code", "Account", "Prior year", "This year", "Change", "%", "Note"],
+        row=4,
+    )
+    row = 5
+    for line in report.flagged:
+        sheet.cell(row=row, column=1, value=line.account_code)
+        sheet.cell(row=row, column=2, value=line.account_name)
+        for offset, amount in enumerate((line.prior, line.current, line.change), start=3):
+            cell = sheet.cell(row=row, column=offset, value=_money(amount))
+            cell.number_format = MONEY_FORMAT
+        sheet.cell(row=row, column=6, value=float(line.percent) if line.percent else None)
+        sheet.cell(
+            row=row,
+            column=7,
+            value=(
+                "New account this year"
+                if line.is_new_account
+                else "No balance this year" if line.disappeared else ""
+            ),
+        )
+        row += 1
+
+    if not report.flagged:
+        sheet.cell(row=5, column=2, value="Nothing crossed the threshold.")
+
+    _autosize(sheet)
+
+
 def _run_period(db: Session, run: BookkeepingRun) -> FiscalPeriod | None:
     return db.get(FiscalPeriod, run.fiscal_period_id) if run.fiscal_period_id else None
 
@@ -281,6 +351,7 @@ def _run_period(db: Session, run: BookkeepingRun) -> FiscalPeriod | None:
 
 def _engagement_summary(
     workbook: Workbook,
+    db: Session,
     run: BookkeepingRun,
     client: Client | None,
     package: PriorYearPackage | None,
@@ -346,6 +417,10 @@ def _engagement_summary(
         sheet, row, "Approved by",
         run.approved_by.email if run.approved_by else "not yet approved",
     )
+    # Who prepared, reviewed and took responsibility. `Approved by` above records only
+    # that somebody said yes; this is the record a quality review or a successor
+    # accountant actually asks for.
+    row = _kv(sheet, row, "Signed off", sign_off_summary(db, run))
     row += 1
 
     row = _kv(sheet, row, "Documents considered", run.documents_considered)
@@ -625,7 +700,7 @@ def _missing_items(workbook: Workbook, db: Session, run: BookkeepingRun) -> None
     because this system never does. A missing item that nobody has asked for is a different
     situation from one that has been chased, and the workbook should not blur them.
     """
-    sheet = _sheet(workbook, "8. Missing items")
+    sheet = _sheet(workbook, "9. Missing items")
     headers = ["Item", "Period", "Requested from client", "Assigned to", "Raised"]
     _write_headers(sheet, headers)
 
@@ -672,7 +747,7 @@ def _missing_items(workbook: Workbook, db: Session, run: BookkeepingRun) -> None
 
 def _ai_decision_log(workbook: Workbook, run: BookkeepingRun) -> None:
     """Spec safeguard 2, field for field."""
-    sheet = _sheet(workbook, "9. AI decision log")
+    sheet = _sheet(workbook, "10. AI decision log")
     headers = [
         "Subject", "Decision", "Reasoning", "Basis (prior year or rule)",
         "Source document", "Confidence", "Automatic or human-approved", "Reviewed",
@@ -710,7 +785,7 @@ def _human_review_notes(workbook: Workbook, run: BookkeepingRun) -> None:
     file, which is the firm's own record of the engagement — it is not sent to the client,
     and the flag content is written for a colleague.
     """
-    sheet = _sheet(workbook, "10. Human review notes")
+    sheet = _sheet(workbook, "11. Human review notes")
     headers = [
         "Type", "Blocking", "Title", "Detail", "Suggested action", "Source document",
         "Confidence", "State", "Resolved by", "Resolution",
@@ -763,7 +838,7 @@ def _human_review_notes(workbook: Workbook, run: BookkeepingRun) -> None:
 
 
 def _validation_checks(workbook: Workbook, validation: dict) -> None:
-    sheet = _sheet(workbook, "11. Validation checks")
+    sheet = _sheet(workbook, "12. Validation checks")
     sheet.cell(row=1, column=1, value="Validation").font = _TITLE_FONT
 
     passed = bool(validation.get("passed"))
@@ -792,7 +867,7 @@ def _validation_checks(workbook: Workbook, validation: dict) -> None:
 
 
 def _final_summary(workbook: Workbook, run: BookkeepingRun, validation: dict) -> None:
-    sheet = _sheet(workbook, "12. Final summary")
+    sheet = _sheet(workbook, "13. Final summary")
     sheet.cell(row=1, column=1, value="Final summary").font = _TITLE_FONT
 
     row = 3

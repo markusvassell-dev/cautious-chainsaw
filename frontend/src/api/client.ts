@@ -557,6 +557,12 @@ export const RULE_SCOPE_LABEL: Record<RuleScope, string> = {
 };
 
 export interface Rule {
+  /** Optional refinements. A rule with neither behaves as it always did. */
+  min_amount?: string | null;
+  max_amount?: string | null;
+  condition_label?: string;
+  allocations?: RuleAllocation[];
+  is_split?: boolean;
   id: number;
   scope: RuleScope;
   scope_label: string;
@@ -595,7 +601,7 @@ export interface RuleFromCorrection {
 export interface OperatorSetting {
   key: string;
   label: string;
-  kind: 'review_mode' | 'fraction' | 'minutes' | 'patterns' | 'flag';
+  kind: 'review_mode' | 'fraction' | 'minutes' | 'patterns' | 'flag' | 'money' | 'percent';
   description: string;
   value: unknown;
   default: unknown;
@@ -783,4 +789,84 @@ export interface JournalEntryEditResult {
   entry: JournalEntry;
   warnings: string[];
   rule_id: number | null;
+}
+
+// --- Year-end: variance, standard entries, sign-off -----------------------
+
+export interface VarianceLine {
+  account_code: string;
+  account_name: string;
+  current: string;
+  prior: string;
+  change: string;
+  percent: string | null;
+  is_new_account: boolean;
+  disappeared: boolean;
+}
+
+export interface VarianceReport {
+  checked: boolean;
+  reason: string;
+  summary: string;
+  prior_label: string;
+  threshold_amount: string;
+  threshold_percent: string;
+  compared: number;
+  flagged: VarianceLine[];
+}
+
+export type TemplateScope = 'client' | 'firm_wide';
+
+export interface TemplateLine {
+  account_code: string;
+  account_name: string;
+  /** Null means "the accountant fills this in when the template is applied". */
+  debit: string | null;
+  credit: string | null;
+  description: string;
+}
+
+export interface EntryTemplate {
+  id: number;
+  scope: TemplateScope;
+  client_ref: string;
+  name: string;
+  description: string;
+  memo: string;
+  is_active: boolean;
+  is_complete: boolean;
+  balances: boolean;
+  times_applied: number;
+  last_applied_at: string | null;
+  created_by_email: string | null;
+  lines: TemplateLine[];
+}
+
+export interface TemplateApplyResult {
+  entry: JournalEntry;
+  warnings: string[];
+}
+
+export type SignOffRole = 'preparer' | 'reviewer' | 'partner';
+
+export const SIGN_OFF_LABEL: Record<SignOffRole, string> = {
+  preparer: 'Preparer',
+  reviewer: 'Reviewer',
+  partner: 'Partner',
+};
+
+/** The order a file lists them, which is not alphabetical. */
+export const SIGN_OFF_ORDER: SignOffRole[] = ['preparer', 'reviewer', 'partner'];
+
+export interface SignOff {
+  role: SignOffRole;
+  signed_by_email: string;
+  signed_at: string;
+  note: string;
+}
+
+export interface RuleAllocation {
+  account_code: string;
+  account_name: string;
+  percent: string;
 }

@@ -94,6 +94,32 @@ stopped from doing the thing that would be wrong":
   and the difference named; revenue and expense accounts are correctly not expected to carry
   forward; a tie-out that cannot be performed says why rather than failing the gate.
 
+## Year-end: variance, standard entries, richer rules, sign-off
+
+`test_yearend.py`:
+
+- **Prior-year variance** — the case AI confidence could never catch (sales down $60,000
+  with the model entirely confident about every entry); both thresholds must be exceeded,
+  proved by checking a big account drifting 1% and a tiny account tripling are *both* left
+  alone; either test switches off at zero; a new account is described as new rather than
+  given a meaningless percentage; the flags are raised but do not block; and the report
+  reads in natural accounting signs, so falling revenue is a negative change.
+- **Standard year-end entries** — a template applies as an ordinary pending entry dated at
+  the period end; blank amounts are reported rather than invented; a locked period refuses
+  it; another client's template cannot be applied; a client's own templates outrank the
+  firm-wide set.
+- **Richer rules** — an amount condition bounds a rule at both ends; a rule with a
+  condition refuses to match when no amount is supplied rather than guessing; an inverted
+  range is refused; a split never loses or invents a cent across six amounts including
+  thirds and $0.01; percentages that do not sum to 100 are treated as weights; and a split
+  rule turns one line into several without unbalancing the entry.
+- **Sign-off** — three capacities in file order; one person cannot hold two; signing again
+  updates rather than duplicating; somebody else cannot take over a capacity; only the
+  signer or an admin can withdraw; and signing does not gate the upload.
+
+The AND-versus-OR logic in the variance threshold was mutation-checked: flipping it to OR
+fails two tests, so the intersection is genuinely asserted rather than incidentally true.
+
 ## What is not covered
 
 - **No end-to-end test against real Karbon or a real model.** Both are stubbed. The Karbon

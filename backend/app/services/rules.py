@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import logging
 from datetime import UTC, datetime
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
@@ -28,6 +29,8 @@ from app.models.rule import SCOPE_PRECEDENCE, MatchField, Rule, RuleScope, RuleS
 from app.models.user import User
 
 logger = logging.getLogger(__name__)
+
+CENT = Decimal("0.01")
 
 # A cap on how many rules go into a prompt. A firm with two thousand rules should not have
 # them all pasted into every request — the deterministic pass after the model returns is
@@ -63,12 +66,53 @@ def live_rules(db: Session, *, client_ref: str = "", work_item_ref: str = "") ->
     return sorted(rules, key=lambda rule: (order[rule.scope], -rule.id))
 
 
-def resolve(rules: list[Rule], description: str, account_name: str) -> Rule | None:
+def resolve(
+    rules: list[Rule],
+    description: str,
+    account_name: str,
+    amount: Decimal | None = None,
+) -> Rule | None:
     """The first rule that matches, given `rules` already in precedence order."""
     for rule in rules:
-        if rule.matches(description, account_name):
+        if rule.matches(description, account_name, amount):
             return rule
     return None
+
+
+def allocate(amount: Decimal, splits: list[dict]) -> list[tuple[dict, Decimal]]:
+    """Divide an amount across percentage allocations without losing or inventing a cent.
+
+    Percentages that do not sum to 100 are treated as relative weights rather than
+    rejected: 2:1 is a perfectly clear instruction, and refusing it would mean an operator
+    typing 66.6 and 33.3 gets an error instead of a split.
+
+    Every share but the largest is rounded to the cent; the largest takes whatever is left.
+    That makes the total exactly equal to the amount by construction, and puts the
+    half-cent of rounding on the line where it is proportionally smallest.
+    """
+    weights = [
+        (split, Decimal(str(split.get("percent") or 0)))
+        for split in splits
+        if Decimal(str(split.get("percent") or 0)) > 0
+    ]
+    total = sum((weight for _, weight in weights), Decimal("0"))
+    if not weights or total <= 0:
+        return []
+
+    largest = max(range(len(weights)), key=lambda index: weights[index][1])
+    shares: list[tuple[dict, Decimal]] = []
+    running = Decimal("0")
+
+    for index, (split, weight) in enumerate(weights):
+        if index == largest:
+            shares.append((split, Decimal("0")))  # placeholder, filled below
+            continue
+        share = (amount * weight / total).quantize(CENT, rounding=ROUND_HALF_UP)
+        shares.append((split, share))
+        running += share
+
+    shares[largest] = (weights[largest][0], amount - running)
+    return shares
 
 
 def describe_for_prompt(rules: list[Rule]) -> str:
@@ -116,6 +160,9 @@ def create_rule(
     source_run_id: int | None = None,
     source_flag_id: int | None = None,
     source_entry_id: int | None = None,
+    min_amount: Decimal | None = None,
+    max_amount: Decimal | None = None,
+    allocations: list[dict] | None = None,
 ) -> Rule:
     """Create a rule from a correction.
 
@@ -129,6 +176,12 @@ def create_rule(
         raise RuleError("A rule needs some text to match on.")
     if not account_name:
         raise RuleError("A rule needs an account to book to.")
+
+    if min_amount is not None and max_amount is not None and min_amount > max_amount:
+        raise RuleError(
+            f"The amount range is inverted: {min_amount} to {max_amount} matches nothing."
+        )
+    cleaned_allocations = _clean_allocations(allocations)
 
     if scope is RuleScope.CLIENT and not client_ref:
         raise RuleError("A client rule needs a client.")
@@ -148,6 +201,9 @@ def create_rule(
         account_name=account_name,
         account_code=account_code.strip(),
         note=note,
+        min_amount=min_amount,
+        max_amount=max_amount,
+        allocations=cleaned_allocations,
         status=(
             RuleStatus.PROPOSED if scope is RuleScope.FIRM_WIDE else RuleStatus.ACTIVE
         ),
@@ -325,3 +381,38 @@ def version_history(db: Session, rule: Rule) -> list[Rule]:
         seen.add(previous.id)
         current = previous
     return history
+
+
+def _clean_allocations(allocations: list[dict] | None) -> list[dict] | None:
+    """Validate a split, or return None when the rule books to a single account.
+
+    A one-line split is not a split — it is the ordinary case written the long way — so it
+    is collapsed rather than stored, and the rule behaves exactly as it always did.
+    """
+    if not allocations:
+        return None
+
+    cleaned: list[dict] = []
+    for index, allocation in enumerate(allocations, start=1):
+        name = str(allocation.get("account_name") or "").strip()
+        if not name:
+            raise RuleError(f"Split {index} has no account.")
+        try:
+            percent = Decimal(str(allocation.get("percent") or 0))
+        except (InvalidOperation, ValueError) as exc:
+            raise RuleError(f"Split {index} has an unreadable percentage.") from exc
+        if percent <= 0:
+            raise RuleError(
+                f"Split {index} has a percentage of {percent}. Remove the line instead."
+            )
+        cleaned.append(
+            {
+                "account_code": str(allocation.get("account_code") or "").strip()[:60],
+                "account_name": name[:300],
+                "percent": float(percent),
+            }
+        )
+
+    if len(cleaned) < 2:
+        return None
+    return cleaned
