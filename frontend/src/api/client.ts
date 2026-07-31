@@ -107,15 +107,31 @@ export const api = {
   download: async (path: string, filename: string): Promise<void> => {
     const response = await fetch(`${BASE_URL}${path}`, { credentials: 'include' });
     if (!response.ok) {
-      throw new ApiError(`Download failed (HTTP ${response.status})`, response.status);
+      // Read the body: the server explains itself here ("The stored workbook has
+      // been deleted. Regenerate the package."), and a bare status code sends the
+      // user to look for a problem that has already been described to them.
+      const text = await response.text().catch(() => '');
+      throw new ApiError(
+        errorMessage(text ? safeParse(text) : null, response.status),
+        response.status,
+      );
     }
+
     const blob = await response.blob();
     const url = URL.createObjectURL(blob);
     const anchor = document.createElement('a');
     anchor.href = url;
     anchor.download = filename;
+    anchor.style.display = 'none';
+
+    // Two browser requirements that are easy to miss and fail silently:
+    //   * Firefox only acts on `.click()` for an anchor that is in the document.
+    //   * Revoking the object URL in the same tick can cancel the transfer before
+    //     the browser has finished reading the blob, producing a 0-byte file.
+    document.body.appendChild(anchor);
     anchor.click();
-    URL.revokeObjectURL(url);
+    anchor.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 30_000);
   },
 };
 

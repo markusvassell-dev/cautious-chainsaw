@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="Element Accounting">
+  <title>Element Accounting</title>
+  <!--
+    Recreation of the Element Accounting mark in the brand palette.
+    Replace this file with the official artwork when you have it — it is the
+    favicon and the standalone asset, and nothing else needs to change.
+      Corduroy #5D7164 · Beryl #DBE1BC · Zorba #A4998D · Silk #BCB2AA
+  -->
+  <defs>
+    <clipPath id="ring">
+      <circle cx="256" cy="256" r="217"/>
+    </clipPath>
+  </defs>
+  <g clip-path="url(#ring)">
+    <path d="M212 168 L474 473 L286 473 Z" fill="#DBE1BC"/>
+    <path d="M338 268 L515 473 L214 473 Z" fill="#A4998D"/>
+    <path d="M203 162 L366 473 L44 473 Z" fill="#5D7164"/>
+    <path d="M-5 473 L-5 402 C 92 380, 205 420, 300 473 Z" fill="#A4998D"/>
+    <path d="M-5 473 L-5 432 C 88 412, 196 440, 268 473 Z" fill="#DBE1BC"/>
+    <path d="M-5 473 L-5 456 C 74 444, 158 456, 214 473 Z" fill="#BCB2AA"/>
+  </g>
+  <circle cx="256" cy="256" r="228" fill="none" stroke="#5D7164" stroke-width="26"/>
+</svg>

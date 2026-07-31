@@ -12,6 +12,7 @@ import { useState } from 'react';
 
 import { ApiError } from '../api/client';
 import { useAuth } from '../auth/AuthContext';
+import Logo from '../components/Logo';
 
 export default function Login() {
   const { login } = useAuth();
@@ -46,12 +47,23 @@ export default function Login() {
         p: 2,
       }}
     >
-      <Card sx={{ width: '100%', maxWidth: 420 }} elevation={3}>
+      <Card sx={{ width: '100%', maxWidth: 420, overflow: 'hidden' }} elevation={3}>
+        {/* A band of the brand green, so the sign-in page is unmistakably the
+            firm's before anyone has typed anything. */}
+        <Box sx={{ height: 6, bgcolor: 'primary.main' }} />
         <CardContent sx={{ p: 4 }}>
-          <Typography variant="h5" component="h1" gutterBottom>
-            Client Bookkeeping Automation
+          <Box sx={{ display: 'flex', justifyContent: 'center', mb: 3 }}>
+            <Logo size={56} />
+          </Box>
+          <Typography variant="h5" component="h1" align="center" gutterBottom>
+            Bookkeeping Automation
           </Typography>
-          <Typography variant="body2" color="text.secondary" sx={{ mb: 3 }}>
+          <Typography
+            variant="body2"
+            color="text.secondary"
+            align="center"
+            sx={{ mb: 3 }}
+          >
             Sign in to continue. Access is restricted to authorised team members.
           </Typography>
 

@@ -161,10 +161,14 @@ export default function PrivacyCentre() {
             startIcon={<DownloadIcon />}
             variant="outlined"
             onClick={() =>
-              void api.download(
-                '/api/privacy/audit-export?fmt=csv',
-                `audit-${new Date().toISOString().slice(0, 10)}.csv`,
-              )
+              void api
+                .download(
+                  '/api/privacy/audit-export?fmt=csv',
+                  `audit-${new Date().toISOString().slice(0, 10)}.csv`,
+                )
+                .catch((err) =>
+                  setError(err instanceof Error ? err.message : 'Export failed'),
+                )
             }
           >
             CSV
@@ -173,10 +177,14 @@ export default function PrivacyCentre() {
             startIcon={<DownloadIcon />}
             variant="outlined"
             onClick={() =>
-              void api.download(
-                '/api/privacy/audit-export?fmt=json',
-                `audit-${new Date().toISOString().slice(0, 10)}.json`,
-              )
+              void api
+                .download(
+                  '/api/privacy/audit-export?fmt=json',
+                  `audit-${new Date().toISOString().slice(0, 10)}.json`,
+                )
+                .catch((err) =>
+                  setError(err instanceof Error ? err.message : 'Export failed'),
+                )
             }
           >
             JSON

@@ -79,10 +79,10 @@ export default function ClientSettings() {
     setError(null);
     try {
       const [client, resolved, found, chosen] = await Promise.all([
-        api.get<ClientSettingsType>(`/api/clients/${clientRef}`),
-        api.get<EffectiveSettings>(`/api/clients/${clientRef}/effective-settings`),
-        api.get<PriorYearPackage[]>(`/api/clients/${clientRef}/prior-year`),
-        api.get<BaselineSelection>(`/api/clients/${clientRef}/baseline`),
+        api.get<ClientSettingsType>(`/api/clients/${encodeURIComponent(clientRef)}`),
+        api.get<EffectiveSettings>(`/api/clients/${encodeURIComponent(clientRef)}/effective-settings`),
+        api.get<PriorYearPackage[]>(`/api/clients/${encodeURIComponent(clientRef)}/prior-year`),
+        api.get<BaselineSelection>(`/api/clients/${encodeURIComponent(clientRef)}/baseline`),
       ]);
       setDraft(client);
       setEffective(resolved);
@@ -104,7 +104,7 @@ export default function ClientSettings() {
     setError(null);
     setNotice(null);
     try {
-      await api.patch<ClientSettingsType>(`/api/clients/${draft.client_ref}`, {
+      await api.patch<ClientSettingsType>(`/api/clients/${encodeURIComponent(draft.client_ref)}`, {
         name: draft.name,
         country: draft.country,
         tax_type: draft.tax_type,

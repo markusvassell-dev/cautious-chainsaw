@@ -116,6 +116,7 @@ requires, and states what is *not* covered.
 | [`docs/deployment.md`](docs/deployment.md) | Railway deployment checklist |
 | [`docs/security.md`](docs/security.md) | Auth model, roles, audit logging, data handling |
 | [`docs/testing.md`](docs/testing.md) | What the suite covers, mapped to spec item 16 |
+| [`docs/branding.md`](docs/branding.md) | Brand palette, contrast decisions, replacing the logo |
 
 ## Security notes
 

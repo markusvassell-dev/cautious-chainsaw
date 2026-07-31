@@ -261,7 +261,11 @@ export default function Outputs() {
                         size="small"
                         onClick={(event) => {
                           event.stopPropagation();
-                          void api.download(`/api/outputs/${pkg.id}/content`, pkg.filename);
+                          void api
+                            .download(`/api/outputs/${pkg.id}/content`, pkg.filename)
+                            .catch((err) =>
+                              setError(err instanceof Error ? err.message : 'Download failed'),
+                            );
                         }}
                       >
                         <DownloadIcon fontSize="small" />
@@ -293,7 +297,11 @@ export default function Outputs() {
               <Button
                 startIcon={<DownloadIcon />}
                 onClick={() =>
-                  void api.download(`/api/outputs/${selected.id}/content`, selected.filename)
+                  void api
+                    .download(`/api/outputs/${selected.id}/content`, selected.filename)
+                    .catch((err) =>
+                      setError(err instanceof Error ? err.message : 'Download failed'),
+                    )
                 }
               >
                 Download

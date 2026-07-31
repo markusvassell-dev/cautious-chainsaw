@@ -260,10 +260,14 @@ export default function Documents() {
                       <IconButton
                         size="small"
                         onClick={() =>
-                          void api.download(
-                            `/api/documents/${document.id}/content`,
-                            document.filename,
-                          )
+                          void api
+                            .download(
+                              `/api/documents/${document.id}/content`,
+                              document.filename,
+                            )
+                            .catch((err) =>
+                              setError(err instanceof Error ? err.message : 'Download failed'),
+                            )
                         }
                       >
                         <DownloadIcon fontSize="small" />

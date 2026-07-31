@@ -19,6 +19,7 @@ import { NavLink, useLocation } from 'react-router-dom';
 
 import { hasRole, type Role } from '../api/client';
 import { useAuth } from '../auth/AuthContext';
+import Logo from './Logo';
 
 const DRAWER_WIDTH = 260;
 
@@ -84,9 +85,11 @@ export default function AppShell({ children }: { children: ReactNode }) {
         elevation={0}
         sx={{ zIndex: (theme) => theme.zIndex.drawer + 1, borderBottom: 1, borderColor: 'divider' }}
       >
-        <Toolbar>
-          <Typography variant="subtitle1" fontWeight={600} sx={{ flexGrow: 1 }}>
-            Client Bookkeeping Automation
+        <Toolbar sx={{ gap: 2 }}>
+          <Logo size={34} compact />
+          <Divider orientation="vertical" flexItem sx={{ my: 1.5 }} />
+          <Typography variant="subtitle1" sx={{ flexGrow: 1, color: 'text.secondary' }}>
+            Bookkeeping Automation
           </Typography>
           {user && (
             <>
@@ -141,8 +144,8 @@ export default function AppShell({ children }: { children: ReactNode }) {
           })}
           <Divider sx={{ my: 1 }} />
           <Typography variant="caption" color="text.secondary" sx={{ px: 2, display: 'block' }}>
-            Phase 1 skeleton. Greyed-out screens arrive with later phases — see
-            docs/roadmap.md.
+            Internal use only. Nothing here is sent to a client without a person
+            deciding to send it.
           </Typography>
         </Box>
       </Drawer>
