@@ -36,6 +36,7 @@ from app.api import (
 from app.config import get_settings
 from app.core.bootstrap import ensure_bootstrap_admin
 from app.core.deps import get_current_user
+from app.core.http import HSTS_HEADER, SECURITY_HEADERS
 from app.db import SessionLocal
 
 settings = get_settings()
@@ -71,6 +72,22 @@ app = FastAPI(
     version="0.1.0",
     lifespan=lifespan,
 )
+
+@app.middleware("http")
+async def security_headers(request, call_next):
+    """Attach the security headers to every response, including errors.
+
+    Middleware rather than per-route, because the response that matters most is the one
+    nobody remembered to think about.
+    """
+    response = await call_next(request)
+    for header, value in SECURITY_HEADERS.items():
+        response.headers.setdefault(header, value)
+    if settings.is_production:
+        header, value = HSTS_HEADER
+        response.headers.setdefault(header, value)
+    return response
+
 
 app.add_middleware(
     CORSMiddleware,

@@ -36,6 +36,22 @@ The specification names twelve areas that must have tests. This is where each on
 | Deletion/privacy action | `test_privacy.py` — preview counts without touching anything, bytes are purged and the tombstone kept, the record and audit event survive the data, another client is untouched, a stale confirmation is refused, firm-wide rules are kept and reported. |
 | Audit logging | `test_audit_and_system.py` — credential scrubbing, no endpoint modifies the trail. Every feature suite asserts its own actions are recorded, and several assert the detail blob carries no client financial data. |
 
+## The hardening controls
+
+`test_security.py` covers the six controls in `docs/security.md`'s "Hostile input" section,
+one group per control: Karbon URLs are not followed off-host or over plaintext and each
+redirect hop is re-checked; no cell in a generated workbook can start a formula; a filename
+containing quotes or newlines produces one safe header line; the security headers are on
+every response including errors; an executable is refused whatever it claims to be; and
+rotating `X-Forwarded-For` does not reset the per-IP login limit.
+
+Each is written as *the attack does not work* rather than *the function returns the right
+string*, and each was checked by breaking the fix and confirming the test fails — a test
+that passes against the vulnerable code is worse than no test, because it reads like
+coverage. Two did initially and were rewritten: the limiter test was tripping the per-email
+limit of 8 without ever reaching the per-IP limit of 30, and the "no formulas anywhere"
+sweep passed on fixture data that contained no hostile strings to begin with.
+
 ## Things asserted because getting them wrong would be quiet
 
 A few tests exist because the failure they guard against would not announce itself:

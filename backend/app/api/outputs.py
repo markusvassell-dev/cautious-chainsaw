@@ -16,6 +16,7 @@ from sqlalchemy.orm import Session
 
 from app.core.audit import write_audit_event
 from app.core.deps import require_reviewer, require_staff
+from app.core.http import content_disposition
 from app.db import get_db
 from app.models.audit import AuditAction
 from app.models.output import OutputPackage
@@ -144,7 +145,7 @@ def download(
     return StreamingResponse(
         handle,
         media_type=XLSX_CONTENT_TYPE,
-        headers={"Content-Disposition": f'attachment; filename="{package.filename}"'},
+        headers={"Content-Disposition": content_disposition(package.filename)},
     )
 
 

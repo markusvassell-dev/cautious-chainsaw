@@ -10,18 +10,36 @@ from __future__ import annotations
 from fastapi import Request
 from sqlalchemy.orm import Session
 
+from app.config import get_settings
 from app.models.audit import AuditAction, AuditEvent, scrub_detail
 from app.models.user import User
 
 
 def client_ip(request: Request | None) -> str:
-    """Best-effort client IP, honouring the proxy header Railway sets."""
+    """Best-effort client IP.
+
+    `X-Forwarded-For` is believed only when `TRUST_PROXY_HEADERS` says a proxy is in front,
+    because the header is set by whoever is talking to us. Believing it unconditionally
+    would let anyone reaching the app directly rotate their apparent address on every
+    request and walk straight past the per-IP login limit.
+
+    The *last* entry is taken, not the first. A proxy appends the address it saw, so the
+    rightmost value is the one our own infrastructure added; the leftmost is whatever the
+    client claimed.
+    """
     if request is None:
         return ""
+
+    direct = (request.client.host if request.client else "")[:64]
+    if not get_settings().trust_proxy_headers:
+        return direct
+
     forwarded = request.headers.get("x-forwarded-for", "")
     if forwarded:
-        return forwarded.split(",")[0].strip()[:64]
-    return (request.client.host if request.client else "")[:64]
+        hops = [hop.strip() for hop in forwarded.split(",") if hop.strip()]
+        if hops:
+            return hops[-1][:64]
+    return direct
 
 
 def write_audit_event(

@@ -16,6 +16,7 @@ import logging
 import time
 from dataclasses import dataclass
 from typing import Any
+from urllib.parse import urlparse
 
 import httpx
 
@@ -65,6 +66,27 @@ class KarbonUploadUnsupported(KarbonError):
     """
 
 
+class KarbonUntrustedHost(KarbonError):
+    """A URL from Karbon pointed somewhere other than Karbon.
+
+    Raised rather than followed. The credentials go on every request, so following a URL
+    off-host would hand the firm's Application ID and Access Key to whoever controls it —
+    and a URL that points inside our own network is a request an attacker gets to make
+    from behind the firewall.
+    """
+
+
+def _host_of(url: str) -> str:
+    """The hostname, lowercased, with any trailing root dot removed.
+
+    `api.karbonhq.com.` is a valid fully-qualified form of `api.karbonhq.com` and resolves
+    to the same place, so leaving the dot on would refuse a legitimate URL. Stripping it
+    opens nothing: `attacker.com.` normalises to `attacker.com`, which is still refused,
+    and `evil.com.karbonhq.com.` is a real subdomain of Karbon either way.
+    """
+    return (urlparse(url).hostname or "").lower().rstrip(".")
+
+
 @dataclass(slots=True)
 class KarbonResponse:
     status_code: int
@@ -96,6 +118,67 @@ class KarbonClient:
     @property
     def configured(self) -> bool:
         return self.settings.karbon_configured
+
+    @property
+    def api_host(self) -> str:
+        return _host_of(self.base_url)
+
+    @property
+    def allowed_hosts(self) -> tuple[str, ...]:
+        """Hosts a document URL may point at.
+
+        Configured explicitly, or derived from the API host. The derivation takes the last
+        two labels as the registrable domain so a sibling CDN like `files.karbonhq.com`
+        works — which is a real pattern for document storage and would otherwise break
+        every download. That heuristic is wrong for multi-label TLDs (`karbon.co.uk` would
+        derive `co.uk`), so `KARBON_ALLOWED_DOWNLOAD_HOSTS` exists to override it.
+        """
+        configured = [
+            host.strip().lower()
+            for host in self.settings.karbon_allowed_download_hosts
+            if host.strip()
+        ]
+        if configured:
+            return tuple(configured)
+
+        api = self.api_host
+        labels = api.split(".")
+        return (api,) if len(labels) < 3 else (api, ".".join(labels[-2:]))
+
+    @staticmethod
+    def _host_allowed(host: str, allowed: tuple[str, ...]) -> bool:
+        # Anchored on a dot so `evil-karbonhq.com` cannot pass as a subdomain of
+        # `karbonhq.com`.
+        return any(host == entry or host.endswith(f".{entry}") for entry in allowed)
+
+    def _resolve_url(self, path: str) -> str:
+        """Turn a path or absolute URL from Karbon into a URL we are willing to fetch.
+
+        Karbon hands us absolute `DownloadUrl` values, so this cannot simply refuse them.
+        What it does refuse is an absolute URL pointing anywhere other than the configured
+        Karbon host: every request carries the firm's Application ID and Access Key, and a
+        URL that resolved off-host would hand those credentials to whoever controls it.
+        The same check stops a URL aimed at our own network — cloud metadata, Redis, the
+        database — being fetched from inside the perimeter.
+        """
+        if not path.startswith(("http://", "https://")):
+            return f"{self.base_url}/{path.lstrip('/')}"
+
+        host = _host_of(path)
+        allowed = self.allowed_hosts
+        if not self._host_allowed(host, allowed):
+            raise KarbonUntrustedHost(
+                f"Karbon returned a URL pointing at {host or 'an unparseable host'!r}, "
+                f"which is not one of {', '.join(allowed)}. Refusing to fetch it — the "
+                "request would carry the Karbon credentials. If this host is legitimate, "
+                "add it to KARBON_ALLOWED_DOWNLOAD_HOSTS."
+            )
+        if path.startswith("http://"):
+            raise KarbonUntrustedHost(
+                "Karbon returned a plaintext http:// URL. Refusing to send credentials "
+                "over an unencrypted connection."
+            )
+        return path
 
     def _headers(self, mode: str | None = None) -> dict[str, str]:
         """Build the auth header pair for the given mode.
@@ -154,7 +237,7 @@ class KarbonClient:
     def _authenticates(self, mode: str) -> bool:
         """One cheap read to test a header arrangement."""
         try:
-            with httpx.Client(timeout=15.0, follow_redirects=True) as client:
+            with httpx.Client(timeout=15.0, follow_redirects=False) as client:
                 response = client.get(
                     f"{self.base_url}/Users",
                     headers=self._headers(mode=mode),
@@ -176,15 +259,19 @@ class KarbonClient:
         timeout: float = 30.0,
     ) -> KarbonResponse:
         """Issue one request, retrying transient failures with linear backoff."""
-        url = path if path.startswith("http") else f"{self.base_url}/{path.lstrip('/')}"
+        url = self._resolve_url(path)
         headers = self._headers()
         last_error: Exception | None = None
 
         for attempt in range(1, MAX_ATTEMPTS + 1):
             try:
-                with httpx.Client(timeout=timeout, follow_redirects=True) as client:
-                    response = client.request(
-                        method, url, headers=headers, params=params, json=json_body, files=files
+                # Redirects are followed by hand rather than by httpx, because httpx
+                # would carry the credentials to wherever the redirect points. Each hop is
+                # re-checked against the allowed host first.
+                with httpx.Client(timeout=timeout, follow_redirects=False) as client:
+                    response = self._follow(
+                        client, method, url, headers,
+                        params=params, json_body=json_body, files=files,
                     )
             except httpx.HTTPError as exc:
                 last_error = exc
@@ -259,14 +346,57 @@ class KarbonClient:
         return self._raw_get(download_path)
 
     def _raw_get(self, path: str) -> bytes | None:
-        url = path if path.startswith("http") else f"{self.base_url}/{path.lstrip('/')}"
         try:
-            with httpx.Client(timeout=60.0, follow_redirects=True) as client:
-                response = client.get(url, headers=self._headers())
-        except httpx.HTTPError as exc:
+            url = self._resolve_url(path)
+        except KarbonUntrustedHost as exc:
+            # Loud, because this means Karbon returned something we did not expect and the
+            # only reasons for that are a misconfiguration or an attack.
+            logger.error("Refused a Karbon document URL: %s", exc)
+            return None
+        try:
+            with httpx.Client(timeout=60.0, follow_redirects=False) as client:
+                response = self._follow(client, "GET", url, self._headers())
+        except (httpx.HTTPError, KarbonUntrustedHost) as exc:
             logger.warning("Karbon binary fetch failed: %s", exc)
             return None
         return response.content if response.status_code == 200 else None
+
+    def _follow(
+        self,
+        client: httpx.Client,
+        method: str,
+        url: str,
+        headers: dict[str, str],
+        *,
+        params: Any = None,
+        json_body: Any = None,
+        files: Any = None,
+        max_hops: int = 3,
+    ) -> httpx.Response:
+        """Issue a request, re-checking the host on every redirect hop.
+
+        `follow_redirects=True` on the client would be shorter, and would also mean one
+        open redirect anywhere in Karbon's infrastructure could bounce our credentials to
+        an attacker's server. Checking each hop costs a few lines and removes that.
+        """
+        for _ in range(max_hops + 1):
+            response = client.request(
+                method, url, headers=headers, params=params, json=json_body, files=files
+            )
+            if response.status_code not in (301, 302, 303, 307, 308):
+                return response
+
+            location = response.headers.get("location", "")
+            if not location:
+                return response
+            url = self._resolve_url(str(httpx.URL(url).join(location)))
+            # A 303, or a 301/302 on a POST, becomes a GET by the HTTP spec.
+            if response.status_code == 303 or (
+                response.status_code in (301, 302) and method == "POST"
+            ):
+                method, json_body, files, params = "GET", None, None, None
+
+        raise KarbonError(f"Karbon redirected more than {max_hops} times.")
 
     def upload_document(
         self, work_item_key: str, filename: str, data: bytes, content_type: str

@@ -50,6 +50,31 @@ ALLOWED_CONTENT_TYPES = frozenset(
     }
 )
 
+# Magic bytes for the formats we accept. The declared content type comes from the
+# browser or from Karbon and is therefore a claim, not a fact — a file called
+# `statement.pdf` sent as `application/pdf` can hold anything at all. These let us check
+# the claim against the bytes.
+_MAGIC: tuple[tuple[bytes, str], ...] = (
+    (b"%PDF", "application/pdf"),
+    (b"PK\x03\x04", "zip-container"),  # .xlsx, .docx — both are zips
+    (b"\xd0\xcf\x11\xe0", "ole"),  # legacy .xls/.doc
+    (b"\xff\xd8\xff", "image/jpeg"),
+    (b"\x89PNG\r\n\x1a\n", "image/png"),
+    (b"II*\x00", "image/tiff"),
+    (b"MM\x00*", "image/tiff"),
+)
+
+# Byte signatures that are never a client document, whatever the upload claimed. This is
+# not virus scanning — it is refusing to store an executable at all, which is cheap and
+# removes the most obvious way to use this system as a file drop.
+_EXECUTABLE_MAGIC: tuple[bytes, ...] = (
+    b"MZ",  # Windows PE
+    b"\x7fELF",  # Linux ELF
+    b"\xca\xfe\xba\xbe",  # Mach-O fat / Java class
+    b"\xcf\xfa\xed\xfe",  # Mach-O 64
+    b"#!",  # shell script
+)
+
 _SAFE_SEGMENT = re.compile(r"[^A-Za-z0-9._-]+")
 _DOT_RUN = re.compile(r"\.{2,}")
 
@@ -64,6 +89,50 @@ class DocumentTooLarge(StorageError):
 
 class UnsupportedContentType(StorageError):
     """The content type is not on the allowlist."""
+
+
+class RejectedContent(StorageError):
+    """The bytes are something we will not store, whatever the upload claimed."""
+
+
+def check_content(data: bytes, declared: str) -> None:
+    """Check the bytes against the claim, and refuse executables outright.
+
+    The MIME allowlist is a check on a *header the client controls*. It stops an honest
+    mistake and nothing else: anyone can label an executable `text/csv`. This looks at what
+    was actually sent.
+
+    It deliberately does not try to prove the file is what it says it is — a CSV has no
+    magic bytes and never will, and rejecting everything unrecognised would refuse half the
+    legitimate documents an accounting practice handles. What it does is refuse the shapes
+    that are never a client document under any label.
+    """
+    if not data:
+        return
+    head = data[:16]
+    for signature in _EXECUTABLE_MAGIC:
+        if head.startswith(signature):
+            raise RejectedContent(
+                "This file is an executable or a script, not a document. It will not be "
+                "stored whatever content type it was sent as."
+            )
+
+    # If the bytes do carry a recognisable signature, it has to be consistent with what
+    # was claimed — a PDF header on something uploaded as an image is worth refusing.
+    declared = (declared or "").split(";")[0].strip().lower()
+    for signature, family in _MAGIC:
+        if not head.startswith(signature):
+            continue
+        generic = ("", "application/octet-stream")
+        if family == "application/pdf" and declared not in ("application/pdf", *generic):
+            raise RejectedContent(
+                f"The file's contents are a PDF but it was sent as {declared!r}."
+            )
+        if family in ("image/jpeg", "image/png", "image/tiff") and declared.startswith("text/"):
+            raise RejectedContent(
+                f"The file's contents are an image but it was sent as {declared!r}."
+            )
+        return
 
 
 @dataclass(frozen=True, slots=True)

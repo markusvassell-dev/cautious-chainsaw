@@ -33,6 +33,10 @@ class Settings(BaseSettings):
     environment: str = "development"
     log_level: str = "INFO"
     cors_origins: list[str] = Field(default_factory=lambda: ["http://localhost:5173"])
+    # Whether an X-Forwarded-For header may be believed. True behind Railway's router,
+    # which is the normal deployment. Set it False if the app is ever reachable directly:
+    # a client can send any XFF it likes, and the login rate limiter counts per IP.
+    trust_proxy_headers: bool = True
     session_lifetime_minutes: int = 720
 
     # --- Data stores ------------------------------------------------------
@@ -51,6 +55,14 @@ class Settings(BaseSettings):
     # Deprecated alias kept so an already-deployed environment does not break.
     karbon_bearer_token: str = ""
     karbon_header_mode: str = "auto"  # auto | app_id_as_bearer | access_key_as_bearer
+    # Hosts we will fetch a Karbon document URL from. Every request carries the firm's
+    # credentials, so an absolute URL pointing anywhere else is refused rather than
+    # followed. Left empty this is derived from KARBON_BASE_URL — the API host plus other
+    # subdomains of the same registrable domain, which covers a CDN like
+    # `files.karbonhq.com`. Set it explicitly if your tenant serves documents from a
+    # different domain, or if the derivation is wrong for your TLD (it assumes the last
+    # two labels are the registrable domain, which is wrong for e.g. `karbon.co.uk`).
+    karbon_allowed_download_hosts: list[str] = Field(default_factory=list)
     karbon_work_item_patterns: list[str] = Field(
         default_factory=lambda: [
             "client-bookkeeping",
@@ -133,6 +145,7 @@ class Settings(BaseSettings):
     @field_validator(
         "cors_origins",
         "karbon_work_item_patterns",
+        "karbon_allowed_download_hosts",
         "prior_year_work_item_patterns",
         "prior_year_completed_statuses",
         mode="before",

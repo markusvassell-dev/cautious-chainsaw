@@ -34,9 +34,11 @@ from app.services.clients import ensure_client
 from app.services.settings import get_value as get_setting
 from app.storage import (
     DocumentTooLarge,
+    RejectedContent,
     StorageError,
     UnsupportedContentType,
     build_key,
+    check_content,
     check_content_type,
     get_document_store,
 )
@@ -191,11 +193,12 @@ def sync_work_item(db: Session, work_item: WorkItem, client: KarbonClient | None
 
         try:
             content_type = check_content_type(_field(entry, "ContentType", "MimeType"))
+            check_content(data, content_type)
             if len(data) > settings.max_document_size_bytes:
                 raise DocumentTooLarge(
                     f"File exceeds the {settings.max_document_size_mb} MB limit."
                 )
-        except (UnsupportedContentType, DocumentTooLarge) as exc:
+        except (UnsupportedContentType, DocumentTooLarge, RejectedContent) as exc:
             write_audit_event(
                 db,
                 action=AuditAction.DOCUMENT_REJECTED,

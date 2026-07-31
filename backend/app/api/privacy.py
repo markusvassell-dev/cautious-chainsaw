@@ -27,6 +27,7 @@ from app.db import get_db
 from app.models.audit import AuditAction, AuditEvent
 from app.models.deletion import DeletionRecord
 from app.models.user import User
+from app.output.safe_text import spreadsheet_safe
 from app.schemas import (
     DeletionExecuteRequest,
     DeletionPlanRequest,
@@ -217,16 +218,19 @@ def export_audit(
          "summary", "detail", "ip_address"]
     )
     for event in events:
+        # Summaries and targets contain filenames and descriptions that came from outside
+        # the firm, and this file is going to be opened in Excel. A field starting with
+        # `=` would run as a formula; `spreadsheet_safe` makes it inert text.
         writer.writerow(
             [
                 event.id,
                 event.occurred_at.isoformat(),
                 event.action.value,
-                event.actor_email,
+                spreadsheet_safe(event.actor_email),
                 event.target_type,
-                event.target_id,
-                event.summary,
-                json.dumps(event.detail or {}),
+                spreadsheet_safe(event.target_id),
+                spreadsheet_safe(event.summary),
+                spreadsheet_safe(json.dumps(event.detail or {})),
                 event.ip_address,
             ]
         )

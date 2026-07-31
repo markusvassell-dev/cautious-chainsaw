@@ -44,9 +44,11 @@ from app.services.karbon_sync import _field
 from app.services.settings import get_value as get_setting
 from app.storage import (
     DocumentTooLarge,
+    RejectedContent,
     StorageError,
     UnsupportedContentType,
     build_key,
+    check_content,
     check_content_type,
     get_document_store,
 )
@@ -234,11 +236,12 @@ def _ingest_package_documents(
                 continue
             try:
                 content_type = check_content_type(_field(entry, "ContentType", "MimeType"))
+                check_content(data, content_type)
                 if len(data) > settings.max_document_size_bytes:
                     raise DocumentTooLarge(
                         f"File exceeds the {settings.max_document_size_mb} MB limit."
                     )
-            except (UnsupportedContentType, DocumentTooLarge) as exc:
+            except (UnsupportedContentType, DocumentTooLarge, RejectedContent) as exc:
                 logger.info("Skipping prior-year document %s: %s", filename, exc)
                 continue
 

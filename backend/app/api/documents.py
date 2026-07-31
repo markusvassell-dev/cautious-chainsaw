@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 from app.config import get_settings
 from app.core.audit import write_audit_event
 from app.core.deps import require_admin, require_reviewer, require_staff
+from app.core.http import content_disposition
 from app.db import get_db
 from app.models.audit import AuditAction
 from app.models.document import Document, DocumentKind, DocumentSource
@@ -20,9 +21,11 @@ from app.models.user import User
 from app.schemas import DocumentDeleteRequest, DocumentRead, StorageUsageRead
 from app.storage import (
     DocumentTooLarge,
+    RejectedContent,
     StorageError,
     UnsupportedContentType,
     build_key,
+    check_content,
     check_content_type,
     get_document_store,
     hash_stream,
@@ -67,7 +70,10 @@ def upload_document(
     try:
         content_type = check_content_type(file.content_type or "")
         sha256, size, data = hash_stream(file.file, settings.max_document_size_bytes)
-    except (DocumentTooLarge, UnsupportedContentType) as exc:
+        # After reading, not before: the declared type is a claim, and checking the claim
+        # requires the bytes it is a claim about.
+        check_content(data, content_type)
+    except (DocumentTooLarge, UnsupportedContentType, RejectedContent) as exc:
         write_audit_event(
             db,
             action=AuditAction.DOCUMENT_REJECTED,
@@ -196,7 +202,7 @@ def download_document(
     return StreamingResponse(
         stream,
         media_type=document.content_type,
-        headers={"Content-Disposition": f'attachment; filename="{document.filename}"'},
+        headers={"Content-Disposition": content_disposition(document.filename)},
     )
 
 
