@@ -41,9 +41,11 @@ from sqlalchemy.orm import Session
 from app.models.client import Client
 from app.models.client_request import ClientRequest, ClientRequestStatus
 from app.models.document import Document
+from app.models.fiscal import FiscalPeriod
 from app.models.prior_year import PriorYearPackage
 from app.models.run import BookkeepingRun, FlagStatus
 from app.output.safe_text import spreadsheet_safe
+from app.services.trial_balance import build_working, tie_out
 
 logger = logging.getLogger(__name__)
 
@@ -140,6 +142,7 @@ def build_workbook(db: Session, run: BookkeepingRun, validation: dict) -> bytes:
     _current_year_detail(workbook, run, documents)
     _account_classifications(workbook, run)
     _journal_entries(workbook, run)
+    _working_trial_balance(workbook, db, run)
     _missing_items(workbook, db, run)
     _ai_decision_log(workbook, run)
     _human_review_notes(workbook, run)
@@ -171,6 +174,106 @@ def _neutralise_formulas(workbook: Workbook) -> None:
                 safe = spreadsheet_safe(cell.value)
                 if safe is not cell.value:
                     cell.value = safe
+
+
+def _working_trial_balance(workbook: Workbook, db: Session, run: BookkeepingRun) -> None:
+    """The year-end working paper: unadjusted, adjustments, adjusted.
+
+    This is the sheet an accountant actually works from, and the one everything downstream
+    is built on — financial statements, the GIFI mapping, the T2. Journal entries on their
+    own cannot be reconciled to anything; against the client's own trial balance they can.
+
+    Only entries a reviewer has approved are included. A package prepared for upload should
+    reflect the work that was accepted, not everything that was proposed.
+    """
+    sheet = _sheet(workbook, "7. Working trial balance")
+    working = build_working(db, run, approved_only=True)
+    tie = tie_out(db, run.client_ref, _run_period(db, run))
+
+    row = 1
+    if working.notes or not working.has_unadjusted:
+        for note in working.notes:
+            sheet.cell(row=row, column=1, value=note).font = Font(italic=True)
+            row += 1
+        row += 1
+
+    # The opening tie-out sits above the trial balance because it is the first thing an
+    # accountant checks and the one that invalidates everything below it when it fails.
+    sheet.cell(row=row, column=1, value="Opening balances").font = Font(bold=True)
+    sheet.cell(row=row, column=2, value=tie.summary)
+    row += 1
+    if tie.checked and not tie.agrees:
+        for difference in tie.differences[:50]:
+            sheet.cell(
+                row=row,
+                column=2,
+                value=f"{difference.account_code} {difference.account_name}",
+            )
+            opening = sheet.cell(row=row, column=3, value=_money(difference.opening))
+            prior = sheet.cell(row=row, column=4, value=_money(difference.prior_closing))
+            out = sheet.cell(row=row, column=5, value=_money(difference.difference))
+            for cell in (opening, prior, out):
+                cell.number_format = MONEY_FORMAT
+            row += 1
+    row += 1
+
+    header_row = row
+    _write_headers(
+        sheet,
+        [
+            "Code", "Account", "Type",
+            "Unadjusted Dr", "Unadjusted Cr",
+            "Adjustments Dr", "Adjustments Cr",
+            "Adjusted Dr", "Adjusted Cr",
+        ],
+        row=header_row,
+    )
+    row += 1
+
+    for line in working.lines:
+        sheet.cell(row=row, column=1, value=line.account_code)
+        sheet.cell(row=row, column=2, value=line.account_name)
+        sheet.cell(row=row, column=3, value=line.account_type.value if line.account_type else "")
+        amounts = [
+            line.unadjusted_debit, line.unadjusted_credit,
+            line.adjustment_debit, line.adjustment_credit,
+            line.adjusted_debit, line.adjusted_credit,
+        ]
+        for offset, amount in enumerate(amounts, start=4):
+            cell = sheet.cell(row=row, column=offset, value=_money(amount))
+            cell.number_format = MONEY_FORMAT
+        row += 1
+
+    if working.lines:
+        sheet.cell(row=row, column=2, value="Total").font = Font(bold=True)
+        totals = [
+            working.unadjusted_debit, working.unadjusted_credit,
+            working.adjustment_debit, working.adjustment_credit,
+            working.adjusted_debit, working.adjusted_credit,
+        ]
+        for offset, amount in enumerate(totals, start=4):
+            cell = sheet.cell(row=row, column=offset, value=_money(amount))
+            cell.number_format = MONEY_FORMAT
+            cell.font = Font(bold=True)
+        row += 2
+
+        # Stated rather than left for the reader to add up: a trial balance that does not
+        # balance is the single most important fact about it.
+        sheet.cell(
+            row=row,
+            column=2,
+            value=(
+                "The adjusted trial balance balances."
+                if working.balances
+                else f"The adjusted trial balance does NOT balance. Out by {working.out_by}."
+            ),
+        ).font = Font(bold=True)
+
+    _autosize(sheet)
+
+
+def _run_period(db: Session, run: BookkeepingRun) -> FiscalPeriod | None:
+    return db.get(FiscalPeriod, run.fiscal_period_id) if run.fiscal_period_id else None
 
 
 # --- 1. Engagement summary ------------------------------------------------
@@ -522,7 +625,7 @@ def _missing_items(workbook: Workbook, db: Session, run: BookkeepingRun) -> None
     because this system never does. A missing item that nobody has asked for is a different
     situation from one that has been chased, and the workbook should not blur them.
     """
-    sheet = _sheet(workbook, "7. Missing items")
+    sheet = _sheet(workbook, "8. Missing items")
     headers = ["Item", "Period", "Requested from client", "Assigned to", "Raised"]
     _write_headers(sheet, headers)
 
@@ -569,7 +672,7 @@ def _missing_items(workbook: Workbook, db: Session, run: BookkeepingRun) -> None
 
 def _ai_decision_log(workbook: Workbook, run: BookkeepingRun) -> None:
     """Spec safeguard 2, field for field."""
-    sheet = _sheet(workbook, "8. AI decision log")
+    sheet = _sheet(workbook, "9. AI decision log")
     headers = [
         "Subject", "Decision", "Reasoning", "Basis (prior year or rule)",
         "Source document", "Confidence", "Automatic or human-approved", "Reviewed",
@@ -607,7 +710,7 @@ def _human_review_notes(workbook: Workbook, run: BookkeepingRun) -> None:
     file, which is the firm's own record of the engagement — it is not sent to the client,
     and the flag content is written for a colleague.
     """
-    sheet = _sheet(workbook, "9. Human review notes")
+    sheet = _sheet(workbook, "10. Human review notes")
     headers = [
         "Type", "Blocking", "Title", "Detail", "Suggested action", "Source document",
         "Confidence", "State", "Resolved by", "Resolution",
@@ -660,7 +763,7 @@ def _human_review_notes(workbook: Workbook, run: BookkeepingRun) -> None:
 
 
 def _validation_checks(workbook: Workbook, validation: dict) -> None:
-    sheet = _sheet(workbook, "10. Validation checks")
+    sheet = _sheet(workbook, "11. Validation checks")
     sheet.cell(row=1, column=1, value="Validation").font = _TITLE_FONT
 
     passed = bool(validation.get("passed"))
@@ -689,7 +792,7 @@ def _validation_checks(workbook: Workbook, validation: dict) -> None:
 
 
 def _final_summary(workbook: Workbook, run: BookkeepingRun, validation: dict) -> None:
-    sheet = _sheet(workbook, "11. Final summary")
+    sheet = _sheet(workbook, "12. Final summary")
     sheet.cell(row=1, column=1, value="Final summary").font = _TITLE_FONT
 
     row = 3

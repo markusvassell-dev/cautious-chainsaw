@@ -5,6 +5,7 @@ import AppShell from './components/AppShell';
 import { useAuth } from './auth/AuthContext';
 import AuditHistory from './pages/AuditHistory';
 import AutomationSettings from './pages/AutomationSettings';
+import Books from './pages/Books';
 import ClientSettings from './pages/ClientSettings';
 import Documents from './pages/Documents';
 import Flags from './pages/Flags';
@@ -55,6 +56,7 @@ export default function App() {
 
         {/* Built in Phase 3 */}
         <Route path="/settings/clients" element={<ClientSettings />} />
+        <Route path="/settings/books" element={<Books />} />
 
         {/* Built in Phase 7 */}
         <Route path="/settings/privacy" element={<PrivacyCentre />} />

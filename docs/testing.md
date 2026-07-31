@@ -70,6 +70,30 @@ A few tests exist because the failure they guard against would not announce itse
 - **The generated workbook opens** (`test_outputs.py`). Asserted with `openpyxl` rather
   than a byte count, which would pass just as happily for a corrupt file.
 
+## The books: periods, chart of accounts, trial balance
+
+`test_ledger.py` covers what an accountant needs before this system can be used on a live
+file, written as "can somebody doing a year-end do the thing they need to do, and are they
+stopped from doing the thing that would be wrong":
+
+- **Fiscal periods** — a full year is not a short year; a March-to-December first year is;
+  periods cannot overlap; a period longer than 53 weeks (s.249(1)) is refused; adjacent
+  years are not treated as overlapping; the next period is proposed from the last one.
+- **Chart of accounts** — imports from CSV and from an xlsx with the headers QuickBooks and
+  Sage actually export; re-importing updates rather than duplicating, so entries keep
+  pointing at the same account; accounts missing from a partial export are kept; an account
+  resolves however it was written, but a near-miss deliberately does not.
+- **Correcting an entry** — the split that motivated the whole feature ($240 of bank charges
+  is really $190 plus $50 of interest); the model's original proposal survives and a second
+  edit does not overwrite it; correcting an approved entry returns it to pending; an edit
+  into a locked period is refused; an unbalanced correction is allowed but reported.
+- **Trial balance** — money parses however the package wrote it, including `(1,234.56)`;
+  a TB that does not balance says so; a single signed column is understood; unadjusted plus
+  adjustments equals adjusted.
+- **The opening tie-out** — matching balances agree; a $250 break is caught with the account
+  and the difference named; revenue and expense accounts are correctly not expected to carry
+  forward; a tie-out that cannot be performed says why rather than failing the gate.
+
 ## What is not covered
 
 - **No end-to-end test against real Karbon or a real model.** Both are stubbed. The Karbon

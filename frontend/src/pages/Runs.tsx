@@ -42,14 +42,17 @@ import {
   formatConfidence,
   formatMoney,
   hasRole,
+  type Account,
   type AIDecision,
   type BookkeepingRun,
   type JournalEntry,
+  type JournalEntryEditResult,
   type ReviewFlag,
   type RunStatus,
   type WorkItem,
 } from '../api/client';
 import { useAuth } from '../auth/AuthContext';
+import EntryEditor from '../components/EntryEditor';
 import PageHeader from '../components/PageHeader';
 
 const STATUS: Record<RunStatus, { label: string; color: 'default' | 'info' | 'warning' | 'success' | 'error' }> = {
@@ -69,6 +72,9 @@ export default function Runs() {
   const [workItems, setWorkItems] = useState<WorkItem[]>([]);
   const [selectedRun, setSelectedRun] = useState<BookkeepingRun | null>(null);
   const [entries, setEntries] = useState<JournalEntry[]>([]);
+  const [editing, setEditing] = useState<JournalEntry | null>(null);
+  const [accounts, setAccounts] = useState<Account[]>([]);
+  const [editWarnings, setEditWarnings] = useState<string[]>([]);
   const [decisions, setDecisions] = useState<AIDecision[]>([]);
   const [flags, setFlags] = useState<ReviewFlag[]>([]);
   const [loading, setLoading] = useState(true);
@@ -103,14 +109,21 @@ export default function Runs() {
   const openRun = useCallback(async (run: BookkeepingRun) => {
     setSelectedRun(run);
     try {
-      const [foundEntries, foundDecisions, foundFlags] = await Promise.all([
+      const [foundEntries, foundDecisions, foundFlags, chart] = await Promise.all([
         api.get<JournalEntry[]>(`/api/runs/${run.id}/journal-entries`),
         api.get<AIDecision[]>(`/api/runs/${run.id}/decisions`),
         api.get<ReviewFlag[]>(`/api/runs/${run.id}/flags`),
+        // The chart is what the correction dialog offers instead of a free-text box.
+        // A client with no chart yet is fine — the field falls back to plain text.
+        api
+          .get<Account[]>(`/api/clients/${encodeURIComponent(run.client_ref)}/accounts`)
+          .catch(() => [] as Account[]),
       ]);
       setEntries(foundEntries);
       setDecisions(foundDecisions);
       setFlags(foundFlags);
+      setAccounts(chart);
+      setEditWarnings([]);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not load this run');
     }
@@ -431,6 +444,20 @@ export default function Runs() {
               </Typography>
             </AccordionSummary>
             <AccordionDetails>
+              {editWarnings.length > 0 && (
+                <Alert
+                  severity="warning"
+                  sx={{ mb: 2 }}
+                  onClose={() => setEditWarnings([])}
+                >
+                  <AlertTitle>The correction was saved</AlertTitle>
+                  <ul style={{ margin: 0, paddingLeft: '1.2rem' }}>
+                    {editWarnings.map((warning) => (
+                      <li key={warning}>{warning}</li>
+                    ))}
+                  </ul>
+                </Alert>
+              )}
               {entries.length === 0 ? (
                 <Typography variant="body2" color="text.secondary">
                   No entries were prepared.
@@ -453,6 +480,17 @@ export default function Runs() {
                           label={`confidence ${formatConfidence(entry.confidence)}`}
                         />
                         <Chip size="small" variant="outlined" label={entry.review_status} />
+                        {entry.was_edited && (
+                          <Tooltip
+                            title={
+                              entry.edit_note
+                                ? `${entry.edited_by_email ?? 'Someone'}: ${entry.edit_note}`
+                                : `Corrected by ${entry.edited_by_email ?? 'a reviewer'}`
+                            }
+                          >
+                            <Chip size="small" color="secondary" label="corrected" />
+                          </Tooltip>
+                        )}
                       </Stack>
                       <Table size="small">
                         <TableHead>
@@ -479,19 +517,42 @@ export default function Runs() {
                       <Typography variant="caption" color="text.secondary">
                         Source: {entry.source_document_name || 'not cited'}
                       </Typography>
-                      {canManage && entry.review_status === 'pending' && (
+                      {canManage && (
                         <Stack direction="row" spacing={1} sx={{ mt: 1 }}>
-                          <Button size="small" onClick={() => void reviewEntry(entry, true)}>
-                            Approve entry
-                          </Button>
-                          <Button
-                            size="small"
-                            color="error"
-                            onClick={() => void reviewEntry(entry, false)}
-                          >
-                            Reject
+                          {entry.review_status === 'pending' && (
+                            <>
+                              <Button size="small" onClick={() => void reviewEntry(entry, true)}>
+                                Approve entry
+                              </Button>
+                              <Button
+                                size="small"
+                                color="error"
+                                onClick={() => void reviewEntry(entry, false)}
+                              >
+                                Reject
+                              </Button>
+                            </>
+                          )}
+                          {/* Available whatever the review status: correcting an entry
+                              somebody approved is exactly when this is needed most, and
+                              the server returns it to pending. */}
+                          <Button size="small" onClick={() => setEditing(entry)}>
+                            Correct
                           </Button>
                         </Stack>
+                      )}
+                      {entry.was_edited && entry.original_proposal && (
+                        <Typography
+                          variant="caption"
+                          color="text.secondary"
+                          sx={{ display: 'block', mt: 1 }}
+                        >
+                          The AI originally proposed{' '}
+                          {(entry.original_proposal.lines as { account_name: string }[] | undefined)
+                            ?.map((line) => line.account_name)
+                            .join(', ') || 'a different entry'}
+                          .
+                        </Typography>
                       )}
                     </Paper>
                   ))}
@@ -636,6 +697,35 @@ export default function Runs() {
           </Button>
         </DialogActions>
       </Dialog>
+
+      {editing && (
+        <EntryEditor
+          entry={editing}
+          accounts={accounts}
+          onClose={() => setEditing(null)}
+          onSaved={(result: JournalEntryEditResult) => {
+            setEntries((current) =>
+              current.map((entry) => (entry.id === result.entry.id ? result.entry : entry)),
+            );
+            setEditWarnings(result.warnings);
+            setEditing(null);
+            // A correction can change the run's verdict, because the gate is recomputed
+            // from the entries. Refresh just this run — reloading the whole list would
+            // re-render the panel and collapse the section being worked in.
+            if (selectedRun) {
+              void api
+                .get<BookkeepingRun>(`/api/runs/${selectedRun.id}`)
+                .then((fresh) => {
+                  setSelectedRun(fresh);
+                  setRuns((current) =>
+                    current.map((run) => (run.id === fresh.id ? fresh : run)),
+                  );
+                })
+                .catch(() => undefined);
+            }
+          }}
+        />
+      )}
     </Box>
   );
 }

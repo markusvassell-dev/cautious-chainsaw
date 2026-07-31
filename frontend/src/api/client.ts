@@ -413,6 +413,17 @@ export interface JournalLine {
 }
 
 export interface JournalEntry {
+  /** Set once a person has corrected the entry; null while it is the model's own work. */
+  was_edited: boolean;
+  edited_at: string | null;
+  edited_by_email: string | null;
+  edit_note: string;
+  /** What the model proposed before anyone touched it. Null if never corrected. */
+  original_proposal: {
+    entry_date?: string;
+    memo?: string;
+    lines?: { account_code: string; account_name: string; debit: string; credit: string }[];
+  } | null;
   id: number;
   run_id: number;
   entry_date: string;
@@ -656,4 +667,120 @@ export interface DeletionRecord {
   warnings: string[];
   requested_at: string;
   requested_by_email: string;
+}
+
+// --- The books: periods, chart of accounts, trial balance -----------------
+
+export interface FiscalPeriod {
+  id: number;
+  client_ref: string;
+  label: string;
+  start_date: string;
+  end_date: string;
+  status: 'open' | 'locked';
+  days: number;
+  is_short_year: boolean;
+  locked_at: string | null;
+  locked_by_email: string | null;
+  lock_note: string;
+  notes: string;
+}
+
+export interface ProposedPeriod {
+  start_date: string | null;
+  end_date: string | null;
+  label: string;
+  reason: string;
+}
+
+export type AccountType = 'asset' | 'liability' | 'equity' | 'revenue' | 'expense';
+
+export const ACCOUNT_TYPE_LABEL: Record<AccountType, string> = {
+  asset: 'Asset',
+  liability: 'Liability',
+  equity: 'Equity',
+  revenue: 'Revenue',
+  expense: 'Expense',
+};
+
+export interface Account {
+  id: number;
+  client_ref: string;
+  code: string;
+  name: string;
+  type: AccountType;
+  gifi_code: string;
+  is_active: boolean;
+  notes: string;
+}
+
+export interface ChartImportResult {
+  created: number;
+  updated: number;
+  unchanged: number;
+  total: number;
+  skipped: string[];
+  warnings: string[];
+}
+
+export interface TrialBalanceLine {
+  account_code: string;
+  account_name: string;
+  debit: string;
+  credit: string;
+}
+
+export interface TrialBalance {
+  id: number;
+  client_ref: string;
+  period_id: number | null;
+  kind: 'client' | 'opening';
+  label: string;
+  source_filename: string;
+  imported_at: string;
+  imported_by_email: string | null;
+  line_count: number;
+  total_debit: string;
+  total_credit: string;
+  balances: boolean;
+  out_by: string;
+  lines: TrialBalanceLine[];
+}
+
+export interface TrialBalanceImportResult {
+  trial_balance: TrialBalance;
+  warnings: string[];
+}
+
+export interface TieOutLine {
+  account_code: string;
+  account_name: string;
+  opening: string;
+  prior_closing: string;
+  difference: string;
+}
+
+export interface TieOut {
+  checked: boolean;
+  agrees: boolean;
+  summary: string;
+  reason: string;
+  prior_label: string;
+  total_difference: string;
+  differences: TieOutLine[];
+}
+
+/** One line as the accountant wants it, on the way back to the server. */
+export interface JournalLineInput {
+  account_code: string;
+  account_name: string;
+  debit: string;
+  credit: string;
+  description: string;
+}
+
+export interface JournalEntryEditResult {
+  entry: JournalEntry;
+  warnings: string[];
+  rule_id: number | null;
 }

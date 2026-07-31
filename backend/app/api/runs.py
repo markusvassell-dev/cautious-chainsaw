@@ -20,6 +20,7 @@ from app.core.audit import write_audit_event
 from app.core.deps import require_reviewer, require_staff
 from app.db import get_db
 from app.models.audit import AuditAction
+from app.models.rule import MatchField
 from app.models.run import (
     AIDecision,
     BookkeepingRun,
@@ -36,13 +37,16 @@ from app.schemas import (
     AIDecisionRead,
     EntryReviewRequest,
     FlagResolveRequest,
+    JournalEntryEditRead,
     JournalEntryRead,
+    JournalEntryUpdate,
     ReviewFlagRead,
     RuleFromCorrection,
     RunCreate,
     RunDecisionRequest,
     RunRead,
 )
+from app.services.entries import EntryEditError, LineInput, edit_entry
 from app.services.rules import RuleError, create_rule
 
 logger = logging.getLogger(__name__)
@@ -338,6 +342,111 @@ def review_entry(
     )
     db.commit()
     return JournalEntryRead.from_model(entry)
+
+
+@entries_router.patch("/{entry_id}", response_model=JournalEntryEditRead)
+def edit_journal_entry(
+    entry_id: int,
+    payload: JournalEntryUpdate,
+    request: Request,
+    db: Session = Depends(get_db),
+    reviewer: User = Depends(require_reviewer),
+) -> JournalEntryEditRead:
+    """Correct a prepared entry: change an account, an amount, or the lines themselves.
+
+    This is the difference between reviewing the model's work and being stuck with it.
+    Approving and rejecting are verdicts on what the model produced; this changes what the
+    entry *is*, keeping the date, memo, citation and every line the accountant did not
+    touch. What the model originally proposed is preserved on the entry either way.
+
+    Warnings are returned rather than raised where the work is still usable — an entry
+    mid-correction that does not yet balance, or an account not on the chart, is something
+    to tell the accountant, not a reason to refuse their edit.
+    """
+    entry = db.get(JournalEntry, entry_id)
+    if entry is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Journal entry not found"
+        )
+
+    lines = (
+        [
+            LineInput(
+                account_code=line.account_code,
+                account_name=line.account_name,
+                debit=line.debit,
+                credit=line.credit,
+                description=line.description,
+            )
+            for line in payload.lines
+        ]
+        if payload.lines is not None
+        else None
+    )
+
+    try:
+        outcome = edit_entry(
+            db,
+            entry,
+            actor=reviewer,
+            entry_date=payload.entry_date,
+            memo=payload.memo,
+            lines=lines,
+            note=payload.note,
+        )
+    except EntryEditError as exc:
+        db.rollback()
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+
+    rule_id: int | None = None
+    if payload.save_as_rule is not None:
+        # Same path as correcting from a flag: a correction the accountant expects to make
+        # again is worth capturing once (spec item 11).
+        try:
+            rule = create_rule(
+                db,
+                scope=payload.save_as_rule.scope,
+                client_ref=entry.run.client_ref if entry.run else "",
+                work_item_ref=entry.run.work_item_ref if entry.run else "",
+                match_field=payload.save_as_rule.match_field or MatchField.DESCRIPTION,
+                match_text=payload.save_as_rule.match_text,
+                account_name=payload.save_as_rule.account_name,
+                account_code=payload.save_as_rule.account_code or "",
+                note=payload.save_as_rule.note or "",
+                actor=reviewer,
+                source_run_id=entry.run_id,
+                source_entry_id=entry.id,
+            )
+            rule_id = rule.id
+        except RuleError as exc:
+            outcome.warnings.append(f"The correction was saved, but the rule was not: {exc}")
+
+    write_audit_event(
+        db,
+        action=AuditAction.JOURNAL_ENTRY_EDITED,
+        actor=reviewer,
+        target_type="journal_entry",
+        target_id=entry.id,
+        summary=f"{reviewer.email} corrected journal entry {entry.id}",
+        # Metadata only: account names and amounts stay in the tables that need them and
+        # out of the trail that gets exported.
+        detail={
+            "run_id": entry.run_id,
+            "fields": sorted(payload.model_dump(exclude_unset=True).keys() - {"note"}),
+            "line_count": len(entry.lines),
+            "balances": entry.balances,
+            "note": payload.note,
+            "rule_id": rule_id,
+        },
+        request=request,
+    )
+    db.commit()
+
+    return JournalEntryEditRead(
+        entry=JournalEntryRead.from_model(entry),
+        warnings=outcome.warnings,
+        rule_id=rule_id,
+    )
 
 
 # --- Internal flags -------------------------------------------------------

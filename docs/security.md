@@ -319,3 +319,22 @@ Every phase in the roadmap is built, so these are open items rather than schedul
 
 If you find a security problem in this application, raise it privately with the firm's
 technical contact rather than opening a public issue.
+
+## Correcting the machine's work
+
+A reviewer can now change a prepared journal entry rather than only approving or rejecting
+it. Three things make that safe to allow:
+
+- **The model's original proposal is snapshotted** on the first edit and never overwritten
+  by a later one. "What did the AI actually say, before anyone touched it?" stays answerable
+  for the life of the run — which is the question that matters if the work is questioned.
+- **A locked period refuses the edit.** Once a return is filed the year is closed, and the
+  lock stops the automated path as well as the human one. Reopening takes an administrator
+  and is audited.
+- **A correction invalidates any earlier sign-off.** The entry returns to pending, because
+  the approval was of different figures.
+
+`journal_entry.edited` is a separate audit action from `journal_entry.reviewed`: approving
+the model's work and changing it are different acts, and a file review has to tell them
+apart. The event carries counts and whether the entry balances — never an account name or
+an amount, which stay in the tables that need them and out of the trail that gets exported.

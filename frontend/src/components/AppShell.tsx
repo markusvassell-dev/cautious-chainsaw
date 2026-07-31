@@ -64,6 +64,7 @@ const NAV: NavSection[] = [
       { label: 'Karbon integration', path: '/settings/karbon', minimumRole: 'reviewer' },
       { label: 'Automation settings', path: '/settings/automation', minimumRole: 'reviewer' },
       { label: 'Client settings', path: '/settings/clients', minimumRole: 'reviewer' },
+      { label: 'Chart & periods', path: '/settings/books', minimumRole: 'staff' },
       { label: 'User management', path: '/settings/users', minimumRole: 'admin' },
       // Reviewer, not admin: the page hides the delete controls from non-admins, but the
       // record of what was deleted has to be checkable by someone other than the person

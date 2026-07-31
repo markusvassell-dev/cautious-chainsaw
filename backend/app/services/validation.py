@@ -25,6 +25,7 @@ from decimal import Decimal
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.models.fiscal import FiscalPeriod
 from app.models.run import (
     BookkeepingRun,
     FlagKind,
@@ -33,6 +34,9 @@ from app.models.run import (
     ReviewFlag,
     ReviewStatus,
 )
+from app.services.accounts import chart_for
+from app.services.entries import unknown_accounts_for_run
+from app.services.trial_balance import tie_out
 
 
 def evaluate(
@@ -40,6 +44,7 @@ def evaluate(
     entries: list[JournalEntry],
     flags: list[ReviewFlag],
     threshold: Decimal,
+    extra_checks: list[dict] | None = None,
 ) -> dict:
     """Run every check. Returns the record stored on the run and on the package.
 
@@ -140,6 +145,7 @@ def evaluate(
             "passed": run.prior_year_package_id is not None,
             "detail": run.baseline_reason,
         },
+        *(extra_checks or []),
     ]
 
     return {
@@ -170,4 +176,43 @@ def evaluate_run(db: Session, run: BookkeepingRun) -> dict:
         ))
     )
     flags = list(db.scalars(select(ReviewFlag).where(ReviewFlag.run_id == run.id)))
-    return evaluate(run, entries, flags, threshold)
+    return evaluate(run, entries, flags, threshold, extra_checks=_ledger_checks(db, run))
+
+
+def _ledger_checks(db: Session, run: BookkeepingRun) -> list[dict]:
+    """The checks that need the client's chart, periods and trial balances.
+
+    Kept out of `evaluate` so that function stays a pure function of the rows it is given
+    and can be tested without a database. These need one.
+
+    A check that *cannot* be performed passes, with a detail saying why. The alternative —
+    failing every client whose prior year is not in this system — would make the gate fire
+    constantly for a reason nobody can act on, and a gate that always fails is a gate
+    everybody learns to ignore.
+    """
+    period = db.get(FiscalPeriod, run.fiscal_period_id) if run.fiscal_period_id else None
+
+    off_chart = unknown_accounts_for_run(db, run)
+    result = tie_out(db, run.client_ref, period)
+
+    return [
+        {
+            "check": "Every account is on the client's chart",
+            "passed": not off_chart,
+            "detail": (
+                "No chart of accounts is loaded for this client"
+                if not chart_for(db, run.client_ref)
+                else "Every account posted to is on the chart"
+                if not off_chart
+                else f"{len(off_chart)} account(s) not on the chart: "
+                + ", ".join(off_chart[:5])
+                + ("…" if len(off_chart) > 5 else "")
+            ),
+        },
+        {
+            "check": "Opening balances agree with the prior year",
+            # An unperformed check does not fail. See the docstring.
+            "passed": result.agrees or not result.checked,
+            "detail": result.summary,
+        },
+    ]

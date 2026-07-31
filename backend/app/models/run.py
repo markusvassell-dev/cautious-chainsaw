@@ -103,6 +103,13 @@ class BookkeepingRun(Base):
         nullable=False,
     )
 
+    # Which period of account this run belongs to. Nullable because a client may have no
+    # periods configured yet, and a run must not be blocked by configuration nobody has
+    # done — but the date checks and the whole trial balance depend on it.
+    fiscal_period_id: Mapped[int | None] = mapped_column(
+        ForeignKey("fiscal_periods.id", ondelete="SET NULL"), index=True, nullable=True
+    )
+
     # Which baseline this run compared against, and how it was chosen. Answering "why did
     # it book it that way?" starts here.
     prior_year_package_id: Mapped[int | None] = mapped_column(
@@ -228,10 +235,28 @@ class JournalEntry(Base):
     reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     review_note: Mapped[str] = mapped_column(Text, default="", nullable=False)
 
+    # --- Correction by a person -------------------------------------------
+    # An accountant who finds the model booked $1,240 to the wrong account needs to fix
+    # that line, not throw the entry away and retype it. What the model originally
+    # proposed is snapshotted the first time an entry is changed, so the file can always
+    # answer "what did the AI actually say, before anyone touched it?" — which is the
+    # question that matters if the work is ever questioned.
+    edited_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    edited_by_id: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    edit_note: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    original_proposal: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+
     lines: Mapped[list[JournalLine]] = relationship(
         back_populates="entry", cascade="all, delete-orphan", order_by="JournalLine.id"
     )
     run: Mapped[BookkeepingRun] = relationship(back_populates="journal_entries")
+    edited_by: Mapped[User | None] = relationship(foreign_keys=[edited_by_id])
+
+    @property
+    def was_edited(self) -> bool:
+        return self.edited_at is not None
 
     @property
     def total_debit(self) -> Decimal:

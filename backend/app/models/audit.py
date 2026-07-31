@@ -112,6 +112,20 @@ class AuditAction(str, enum.Enum):
     DATA_DELETED = "data.deleted"
     AUDIT_EXPORTED = "audit.exported"
 
+    # --- The books: periods, chart of accounts, corrections ---------------
+    FISCAL_PERIOD_CREATED = "fiscal_period.created"
+    FISCAL_PERIOD_UPDATED = "fiscal_period.updated"
+    FISCAL_PERIOD_LOCKED = "fiscal_period.locked"
+    FISCAL_PERIOD_UNLOCKED = "fiscal_period.unlocked"
+    ACCOUNT_CREATED = "account.created"
+    ACCOUNT_UPDATED = "account.updated"
+    ACCOUNT_DEACTIVATED = "account.deactivated"
+    CHART_IMPORTED = "chart_of_accounts.imported"
+    TRIAL_BALANCE_IMPORTED = "trial_balance.imported"
+    # Distinct from `journal_entry.reviewed`: approving the model's work and changing it
+    # are different acts, and a file review needs to tell them apart at a glance.
+    JOURNAL_ENTRY_EDITED = "journal_entry.edited"
+
 
 class AuditEvent(Base):
     __tablename__ = "audit_events"

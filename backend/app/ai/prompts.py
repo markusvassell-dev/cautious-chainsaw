@@ -72,6 +72,17 @@ client. Write them for a colleague: name the file, the figure, and what you woul
 came from, and the basis for the treatment (which prior-year account, which pattern, which \
 schedule). "It seemed right" is not a basis.
 
+8. WHERE A CHART OF ACCOUNTS IS GIVEN, POST ONLY TO IT. Use the account code and the \
+account name exactly as they appear on the chart — do not reword them, do not invent a new \
+account, and do not merge two of them. If nothing on the chart fits, use the closest \
+account you can defend, say so in the reasoning, and raise an unknown_account flag naming \
+the account you would create. The chart is the client's own ledger: an account that is not \
+on it does not exist, and work posted to one cannot be reconciled to their books.
+
+9. POST ONLY WITHIN THE PERIOD OF ACCOUNT, where one is given. A transaction dated outside \
+it belongs to a different year — leave it out and raise a flag saying so. Do not silently \
+move its date into the period.
+
 Confidence is a number between 0 and 1. Use the full range honestly: 0.95 for a recurring \
 monthly bank fee identical to last year's treatment; 0.5 for a plausible but unverified \
 classification; 0.2 for a guess you would not defend. Do not inflate.
@@ -258,6 +269,8 @@ def build_prompt(
     current_year: list[DocumentBrief],
     confidence_threshold: float,
     firm_rules: str = "",
+    chart_of_accounts: str = "",
+    period_label: str = "",
 ) -> tuple[str, list[str]]:
     """Assemble the user prompt. Returns the prompt and any omissions worth recording.
 
@@ -277,6 +290,7 @@ def build_prompt(
         f"Work item: {work_item_title}",
         f"Jurisdiction and workflow: {jurisdiction or 'not specified'}",
         f"Confidence threshold for automatic acceptance: {confidence_threshold:.2f}",
+        f"Period of account: {period_label or 'not specified'}",
         "",
         "# Prior-year baseline",
         f"Baseline package: {baseline_label or 'none available'}",
@@ -289,6 +303,13 @@ def build_prompt(
     # they frame everything that follows.
     if firm_rules:
         sections.extend([firm_rules, ""])
+
+    # The chart comes before the documents for the same reason the rules do: it constrains
+    # everything that follows. Given the client's real accounts, choosing an account is
+    # classification against a known list rather than invention, which is both more likely
+    # to be right and reviewable when it is wrong.
+    if chart_of_accounts:
+        sections.extend([chart_of_accounts, ""])
 
     used = sum(len(part) for part in sections)
 
@@ -329,3 +350,31 @@ def build_prompt(
     )
 
     return "\n".join(sections), omitted
+
+
+def describe_chart(accounts: list) -> str:
+    """Render a client's chart of accounts for the prompt.
+
+    Grouped by type and given as `code<TAB>name`, which is compact enough that a chart of
+    several hundred accounts costs a few thousand characters — worth it, because this is
+    what turns account selection from generation into classification.
+    """
+    if not accounts:
+        return ""
+
+    by_type: dict[str, list] = {}
+    for account in accounts:
+        by_type.setdefault(account.type.value, []).append(account)
+
+    lines = [
+        "# Chart of accounts",
+        "This client's ledger. Post only to these accounts, using the code and name "
+        "exactly as written.",
+    ]
+    for kind in ("asset", "liability", "equity", "revenue", "expense"):
+        group = by_type.get(kind)
+        if not group:
+            continue
+        lines.append(f"\n## {kind.title()}")
+        lines.extend(f"{account.code}\t{account.name}" for account in group)
+    return "\n".join(lines)

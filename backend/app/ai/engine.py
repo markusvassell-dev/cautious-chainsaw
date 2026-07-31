@@ -21,19 +21,27 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from decimal import Decimal, InvalidOperation
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.ai.prompts import RESULT_SCHEMA, SYSTEM_PROMPT, DocumentBrief, build_prompt
+from app.ai.prompts import (
+    RESULT_SCHEMA,
+    SYSTEM_PROMPT,
+    DocumentBrief,
+    build_prompt,
+    describe_chart,
+)
 from app.ai.provider import AIError, AINotConfigured, BookkeepingModel, ModelResult, get_model
 from app.core.audit import write_audit_event
 from app.extraction import extract_document
+from app.models.account import Account
 from app.models.audit import AuditAction
 from app.models.client import Client, ReviewMode
 from app.models.document import Document, DocumentKind
+from app.models.fiscal import FiscalPeriod
 from app.models.prior_year import PriorYearPackage
 from app.models.rule import Rule
 from app.models.run import (
@@ -48,7 +56,10 @@ from app.models.run import (
 )
 from app.models.user import User
 from app.models.work_item import WorkItem
+from app.services.accounts import chart_for
+from app.services.accounts import resolve as resolve_account
 from app.services.clients import effective_settings, ensure_client
+from app.services.fiscal import open_period
 from app.services.prior_year import select_baseline
 from app.services.rules import (
     describe_for_prompt,
@@ -61,7 +72,7 @@ from app.services.rules import (
     resolve as resolve_rule,
 )
 from app.services.settings import automation_paused as firm_automation_paused
-from app.services.validation import evaluate as evaluate_validation
+from app.services.validation import evaluate_run as evaluate_validation
 
 logger = logging.getLogger(__name__)
 
@@ -200,6 +211,9 @@ def start_run(
         )
 
     package, baseline_reason = select_baseline(db, work_item.client_ref)
+    # Recorded on the run so the working trial balance and every later date check know
+    # which year this work belongs to, even if the open period moves on afterwards.
+    period_for_run = open_period(db, work_item.client_ref)
 
     run = BookkeepingRun(
         work_item_ref=work_item.karbon_key,
@@ -207,6 +221,7 @@ def start_run(
         client_ref=work_item.client_ref,
         client_name=work_item.client_name,
         status=RunStatus.RUNNING,
+        fiscal_period_id=period_for_run.id if period_for_run else None,
         prior_year_package_id=package.id if package else None,
         baseline_reason=baseline_reason,
         model=model.model_name,
@@ -302,6 +317,14 @@ def _execute(
     # the model would be told one thing and corrected against another.
     rules = live_rules(db, client_ref=run.client_ref, work_item_ref=run.work_item_ref)
 
+    # The chart and the period are loaded once for the same reason the rules are: the copy
+    # shown to the model and the copy enforced against its answer must be the same one.
+    chart = chart_for(db, run.client_ref)
+    # Read off the run rather than looked up again: the run recorded which period it
+    # belongs to when it started, and that is the year this work is for even if somebody
+    # opens the next one while it is running.
+    period = db.get(FiscalPeriod, run.fiscal_period_id) if run.fiscal_period_id else None
+
     prompt, omitted = build_prompt(
         client_name=work_item.client_name,
         client_ref=work_item.client_ref,
@@ -315,6 +338,8 @@ def _execute(
         current_year=current,
         confidence_threshold=float(resolved.confidence_threshold),
         firm_rules=describe_for_prompt(rules),
+        chart_of_accounts=describe_chart(chart),
+        period_label=_period_label(period),
     )
 
     result: ModelResult = model.complete(
@@ -390,9 +415,14 @@ def _execute(
     payload = result.payload
     threshold = Decimal(str(resolved.confidence_threshold))
 
-    entries = _record_entries(db, run, payload, all_briefs, threshold, flags, rules)
+    entries = _record_entries(db, run, payload, all_briefs, threshold, flags, rules, chart)
     decisions = _record_decisions(db, run, payload, all_briefs, threshold, flags)
     flags.extend(_model_flags(db, run, payload, all_briefs))
+    # Checked here rather than trusted to the prompt. The model is told to stay on the
+    # chart and inside the period; whether it did is a fact about its output, and a rule
+    # nobody verifies is a suggestion.
+    flags.extend(_off_chart_flags(run, entries, chart))
+    flags.extend(_out_of_period_flags(run, entries, period))
 
     for flag in flags[:MAX_FLAGS]:
         db.add(flag)
@@ -410,7 +440,10 @@ def _execute(
     run.model = result.model or run.model
 
     blocking = sum(1 for flag in flags if flag.is_blocking)
-    run.validation = evaluate_validation(run, entries, flags, threshold)
+    # `evaluate_run` rather than `evaluate`: entries and flags are already flushed, and
+    # going through the same function the upload gate uses is what stops the two answers
+    # drifting apart. The checks that need the chart and the periods live there.
+    run.validation = evaluate_validation(db, run)
     run.status = _final_status(resolved.review_mode, blocking)
     run.finished_at = datetime.now(UTC)
 
@@ -514,6 +547,16 @@ def _apply_rules_to_entry(
         )
 
 
+def _period_label(period: FiscalPeriod | None) -> str:
+    """How the period should read in the prompt, or "" when none is configured."""
+    if period is None:
+        return ""
+    label = f"{period.start_date.isoformat()} to {period.end_date.isoformat()}"
+    if period.label:
+        label = f"{period.label} ({label})"
+    return f"{label} — short year" if period.is_short_year else label
+
+
 def _record_entries(
     db: Session,
     run: BookkeepingRun,
@@ -522,7 +565,9 @@ def _record_entries(
     threshold: Decimal,
     flags: list[ReviewFlag],
     rules: list[Rule],
+    chart: list[Account] | None = None,
 ) -> list[JournalEntry]:
+    chart = chart or []
     raw_entries = payload.get("journal_entries")
     if not isinstance(raw_entries, list):
         return []
@@ -549,10 +594,16 @@ def _record_entries(
         for raw_line in raw_lines[:MAX_LINES_PER_ENTRY]:
             if not isinstance(raw_line, dict):
                 continue
+            line_name = _text(raw_line, "account_name", 300)
+            line_code = _text(raw_line, "account_code", 60)
+            # Where the model named a real account, its code and name come from the chart
+            # rather than from what the model typed. "Bank Charges" and "Bank charges" are
+            # one account, and only the chart's spelling reconciles to the client's ledger.
+            on_chart = resolve_account(chart, line_code, line_name) if chart else None
             entry.lines.append(
                 JournalLine(
-                    account_name=_text(raw_line, "account_name", 300),
-                    account_code=_text(raw_line, "account_code", 60),
+                    account_name=on_chart.name if on_chart else line_name,
+                    account_code=on_chart.code if on_chart else line_code,
                     debit=_to_decimal(raw_line.get("debit")).quantize(CENT),
                     credit=_to_decimal(raw_line.get("credit")).quantize(CENT),
                     description=_text(raw_line, "description"),
@@ -788,3 +839,89 @@ def _final_status(review_mode: ReviewMode, blocking_flags: int) -> RunStatus:
     if review_mode is ReviewMode.HUMAN_REVIEW_REQUIRED:
         return RunStatus.NEEDS_REVIEW
     return RunStatus.READY
+
+
+def _off_chart_flags(
+    run: BookkeepingRun, entries: list[JournalEntry], chart: list[Account]
+) -> list[ReviewFlag]:
+    """One flag per account the model used that is not on the client's chart.
+
+    Blocking, because an entry posted to an account the client's ledger does not contain
+    cannot be imported and cannot be reconciled — it has to be resolved by adding the
+    account or by re-pointing the entry, and both are decisions for a person.
+
+    Silent when the client has no chart loaded: that is a configuration gap, not a defect
+    in this run's work, and flagging every account of every run would bury the real ones.
+    """
+    if not chart:
+        return []
+
+    unknown: dict[str, str] = {}
+    for entry in entries:
+        for line in entry.lines:
+            if resolve_account(chart, line.account_code, line.account_name) is not None:
+                continue
+            label = " ".join(part for part in (line.account_code, line.account_name) if part)
+            if label:
+                unknown.setdefault(label, entry.memo or "")
+
+    return [
+        ReviewFlag(
+            run_id=run.id,
+            kind=FlagKind.UNKNOWN_ACCOUNT,
+            title=f"{label!r} is not on the chart of accounts",
+            detail=(
+                "An entry posts to this account, but the client's chart does not contain "
+                f"it.{f' Entry: {memo}' if memo else ''}"
+            ),
+            suggestion=(
+                "Add the account to the chart if it is real, or correct the entry to post "
+                "to an existing account."
+            ),
+            is_blocking=True,
+        )
+        for label, memo in sorted(unknown.items())
+    ]
+
+
+def _out_of_period_flags(
+    run: BookkeepingRun, entries: list[JournalEntry], period: FiscalPeriod | None
+) -> list[ReviewFlag]:
+    """Flag entries dated outside the period of account.
+
+    A transaction dated after the year end belongs to next year; one dated before it
+    belongs to a year that may already have been filed. Either way the entry is in the
+    wrong set of books, and posting it here overstates or understates the year by exactly
+    its amount.
+    """
+    if period is None:
+        return []
+
+    flags: list[ReviewFlag] = []
+    for entry in entries:
+        try:
+            when = date.fromisoformat((entry.entry_date or "").strip()[:10])
+        except ValueError:
+            # An unreadable date is a different problem, and the model is already asked
+            # for YYYY-MM-DD; flagging it as out-of-period would misdescribe it.
+            continue
+        if period.contains(when):
+            continue
+        flags.append(
+            ReviewFlag(
+                run_id=run.id,
+                kind=FlagKind.UNCERTAIN_ENTRY,
+                title=f"Entry dated {when.isoformat()} falls outside the period",
+                detail=(
+                    f"The period of account is {period.start_date} to {period.end_date}"
+                    f"{f' ({period.label})' if period.label else ''}. "
+                    f"This entry is dated {when.isoformat()}: {entry.memo or 'no memo'}."
+                ),
+                suggestion=(
+                    "Correct the date if it is wrong, or move the entry to the year it "
+                    "belongs to."
+                ),
+                is_blocking=True,
+            )
+        )
+    return flags

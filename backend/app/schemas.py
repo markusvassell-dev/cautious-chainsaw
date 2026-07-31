@@ -6,11 +6,12 @@ back. The only place a password appears is as write-only input.
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field
 
+from app.models.account import AccountType
 from app.models.client import ReviewMode
 from app.models.deletion import DeletionScope
 from app.models.document import DocumentKind, DocumentSource
@@ -425,6 +426,14 @@ class JournalEntryRead(BaseModel):
     total_debit: Decimal
     total_credit: Decimal
     balances: bool
+    # Whether a person has changed this entry, and what the model originally proposed.
+    # Both are shown in the dashboard so a reviewer can always see the machine's answer
+    # next to the one that replaced it.
+    was_edited: bool
+    edited_at: datetime | None
+    edited_by_email: str | None
+    edit_note: str
+    original_proposal: dict | None
 
     @classmethod
     def from_model(cls, model) -> JournalEntryRead:
@@ -443,6 +452,11 @@ class JournalEntryRead(BaseModel):
             total_debit=model.total_debit,
             total_credit=model.total_credit,
             balances=model.balances,
+            was_edited=model.was_edited,
+            edited_at=model.edited_at,
+            edited_by_email=model.edited_by.email if model.edited_by else None,
+            edit_note=model.edit_note,
+            original_proposal=model.original_proposal,
         )
 
 
@@ -864,4 +878,302 @@ class DeletionRecordRead(BaseModel):
             warnings=list(model.warnings or []),
             requested_at=model.requested_at,
             requested_by_email=model.requested_by_email,
+        )
+
+
+# --- Fiscal periods -------------------------------------------------------
+
+
+class FiscalPeriodRead(BaseModel):
+    id: int
+    client_ref: str
+    label: str
+    start_date: date
+    end_date: date
+    status: str
+    days: int
+    is_short_year: bool
+    locked_at: datetime | None
+    locked_by_email: str | None
+    lock_note: str
+    notes: str
+
+    @classmethod
+    def from_model(cls, model) -> FiscalPeriodRead:
+        return cls(
+            id=model.id,
+            client_ref=model.client_ref,
+            label=model.label,
+            start_date=model.start_date,
+            end_date=model.end_date,
+            status=model.status.value,
+            days=model.days,
+            is_short_year=model.is_short_year,
+            locked_at=model.locked_at,
+            locked_by_email=model.locked_by.email if model.locked_by else None,
+            lock_note=model.lock_note,
+            notes=model.notes,
+        )
+
+
+class FiscalPeriodCreate(BaseModel):
+    start_date: date
+    end_date: date
+    label: str = Field(default="", max_length=120)
+    notes: str = ""
+
+
+class FiscalPeriodUpdate(BaseModel):
+    start_date: date | None = None
+    end_date: date | None = None
+    label: str | None = Field(default=None, max_length=120)
+    notes: str | None = None
+
+
+class FiscalPeriodLockRequest(BaseModel):
+    note: str = ""
+
+
+class ProposedPeriod(BaseModel):
+    """What the next period probably is. A suggestion, never applied on its own."""
+
+    start_date: date | None
+    end_date: date | None
+    label: str
+    reason: str
+
+
+# --- Chart of accounts ----------------------------------------------------
+
+
+class AccountRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    client_ref: str
+    code: str
+    name: str
+    type: AccountType
+    gifi_code: str
+    is_active: bool
+    notes: str
+
+
+class AccountCreate(BaseModel):
+    code: str = Field(min_length=1, max_length=60)
+    name: str = Field(min_length=1, max_length=300)
+    type: AccountType
+    gifi_code: str = Field(default="", max_length=10)
+    notes: str = ""
+
+
+class AccountUpdate(BaseModel):
+    code: str | None = Field(default=None, min_length=1, max_length=60)
+    name: str | None = Field(default=None, min_length=1, max_length=300)
+    type: AccountType | None = None
+    gifi_code: str | None = Field(default=None, max_length=10)
+    is_active: bool | None = None
+    notes: str | None = None
+
+
+class ChartImportRead(BaseModel):
+    created: int
+    updated: int
+    unchanged: int
+    total: int
+    skipped: list[str]
+    warnings: list[str]
+
+
+# --- Editing a journal entry ----------------------------------------------
+
+
+class JournalLineInput(BaseModel):
+    """One line as a person wants it to be.
+
+    Both `debit` and `credit` are accepted rather than one signed amount, because that is
+    how an accountant reads and writes an entry, and converting to a sign at the boundary
+    is where a mistake would be invisible.
+    """
+
+    account_code: str = Field(default="", max_length=60)
+    account_name: str = Field(default="", max_length=300)
+    debit: Decimal = Decimal("0")
+    credit: Decimal = Decimal("0")
+    description: str = ""
+
+
+class JournalEntryUpdate(BaseModel):
+    """A correction. Any field left unset is unchanged; `lines` replaces all lines."""
+
+    entry_date: str | None = Field(default=None, max_length=20)
+    memo: str | None = None
+    lines: list[JournalLineInput] | None = None
+    note: str = Field(default="", description="Why the entry was changed.")
+    save_as_rule: RuleFromCorrection | None = None
+
+
+class JournalEntryEditRead(BaseModel):
+    """The corrected entry, plus anything the accountant should know about it.
+
+    Warnings are carried alongside rather than raised, because "this does not balance yet"
+    and "that account is not on the chart" are things to say during a correction, not
+    reasons to refuse one.
+    """
+
+    entry: JournalEntryRead
+    warnings: list[str] = []
+    rule_id: int | None = None
+
+
+# --- Trial balance --------------------------------------------------------
+
+
+class TrialBalanceLineRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    account_code: str
+    account_name: str
+    debit: Decimal
+    credit: Decimal
+
+
+class TrialBalanceRead(BaseModel):
+    id: int
+    client_ref: str
+    period_id: int | None
+    kind: str
+    label: str
+    source_filename: str
+    imported_at: datetime
+    imported_by_email: str | None
+    line_count: int
+    total_debit: Decimal
+    total_credit: Decimal
+    balances: bool
+    out_by: Decimal
+    lines: list[TrialBalanceLineRead]
+
+    @classmethod
+    def from_model(cls, model) -> TrialBalanceRead:
+        return cls(
+            id=model.id,
+            client_ref=model.client_ref,
+            period_id=model.period_id,
+            kind=model.kind.value,
+            label=model.label,
+            source_filename=model.source_filename,
+            imported_at=model.imported_at,
+            imported_by_email=model.imported_by.email if model.imported_by else None,
+            line_count=len(model.lines),
+            total_debit=model.total_debit,
+            total_credit=model.total_credit,
+            balances=model.balances,
+            out_by=model.out_by,
+            lines=[TrialBalanceLineRead.model_validate(line) for line in model.lines],
+        )
+
+
+class TrialBalanceImportRead(BaseModel):
+    trial_balance: TrialBalanceRead
+    warnings: list[str] = []
+
+
+class WorkingLineRead(BaseModel):
+    account_code: str
+    account_name: str
+    account_type: str | None
+    unadjusted_debit: Decimal
+    unadjusted_credit: Decimal
+    adjustment_debit: Decimal
+    adjustment_credit: Decimal
+    adjusted_debit: Decimal
+    adjusted_credit: Decimal
+    was_adjusted: bool
+
+
+class WorkingTrialBalanceRead(BaseModel):
+    """The year-end working paper: unadjusted, adjustments, adjusted."""
+
+    lines: list[WorkingLineRead]
+    has_unadjusted: bool
+    notes: list[str]
+    unadjusted_debit: Decimal
+    unadjusted_credit: Decimal
+    adjustment_debit: Decimal
+    adjustment_credit: Decimal
+    adjusted_debit: Decimal
+    adjusted_credit: Decimal
+    balances: bool
+    out_by: Decimal
+
+    @classmethod
+    def from_model(cls, model) -> WorkingTrialBalanceRead:
+        return cls(
+            lines=[
+                WorkingLineRead(
+                    account_code=line.account_code,
+                    account_name=line.account_name,
+                    account_type=line.account_type.value if line.account_type else None,
+                    unadjusted_debit=line.unadjusted_debit,
+                    unadjusted_credit=line.unadjusted_credit,
+                    adjustment_debit=line.adjustment_debit,
+                    adjustment_credit=line.adjustment_credit,
+                    adjusted_debit=line.adjusted_debit,
+                    adjusted_credit=line.adjusted_credit,
+                    was_adjusted=line.was_adjusted,
+                )
+                for line in model.lines
+            ],
+            has_unadjusted=model.has_unadjusted,
+            notes=model.notes,
+            unadjusted_debit=model.unadjusted_debit,
+            unadjusted_credit=model.unadjusted_credit,
+            adjustment_debit=model.adjustment_debit,
+            adjustment_credit=model.adjustment_credit,
+            adjusted_debit=model.adjusted_debit,
+            adjusted_credit=model.adjusted_credit,
+            balances=model.balances,
+            out_by=model.out_by,
+        )
+
+
+class TieOutLineRead(BaseModel):
+    account_code: str
+    account_name: str
+    opening: Decimal
+    prior_closing: Decimal
+    difference: Decimal
+
+
+class TieOutRead(BaseModel):
+    """Whether this period's opening balances agree with last year's close."""
+
+    checked: bool
+    agrees: bool
+    summary: str
+    reason: str
+    prior_label: str
+    total_difference: Decimal
+    differences: list[TieOutLineRead]
+
+    @classmethod
+    def from_model(cls, model) -> TieOutRead:
+        return cls(
+            checked=model.checked,
+            agrees=model.agrees,
+            summary=model.summary,
+            reason=model.reason,
+            prior_label=model.prior_label,
+            total_difference=model.total_difference,
+            differences=[
+                TieOutLineRead(
+                    account_code=line.account_code,
+                    account_name=line.account_name,
+                    opening=line.opening,
+                    prior_closing=line.prior_closing,
+                    difference=line.difference,
+                )
+                for line in model.differences
+            ],
         )
