@@ -1,0 +1,118 @@
+"""What ends up inside the deployed image.
+
+This file exists because of a specific failure. The root `.dockerignore` carried
+`**/storage/`, meant to keep a developer's local document directory out of the image. It
+also matched `backend/app/storage/` — the document-store package — so the build succeeded,
+the container started, the migrations ran, and then the process died with
+`ModuleNotFoundError: No module named 'app.storage'`.
+
+Nothing in a normal test suite touches `.dockerignore`, and the mistake is invisible until
+a deploy. So the packaging rules are asserted here directly, against the same source tree
+the image is built from.
+"""
+
+from __future__ import annotations
+
+import re
+from pathlib import Path
+
+import pytest
+
+REPO = Path(__file__).resolve().parents[2]
+
+
+def load_patterns(dockerignore: Path) -> list[str]:
+    return [
+        line.strip()
+        for line in dockerignore.read_text().splitlines()
+        if line.strip() and not line.strip().startswith("#")
+    ]
+
+
+def is_ignored(relative: str, patterns: list[str]) -> bool:
+    """Whether Docker would exclude `relative` from the build context.
+
+    Docker applies every pattern in order and the last match wins, which is what makes a
+    later `!negation` able to re-include something. `**` spans path segments; a single `*`
+    does not.
+    """
+    excluded = False
+    for pattern in patterns:
+        negated = pattern.startswith("!")
+        body = pattern.lstrip("!").rstrip("/")
+        regex = (
+            "^"
+            + re.escape(body)
+            .replace(r"\*\*/", "(?:.*/)?")
+            .replace(r"\*\*", ".*")
+            .replace(r"\*", "[^/]*")
+            + "(/.*)?$"
+        )
+        if re.match(regex, relative):
+            excluded = not negated
+    return excluded
+
+
+def excluded_sources(dockerignore: Path, roots: list[Path], prefix: Path) -> list[str]:
+    """Every Python source under `roots` that `dockerignore` would drop."""
+    patterns = load_patterns(dockerignore)
+    dropped = []
+    for root in roots:
+        for path in sorted(root.rglob("*.py")):
+            relative = str(path.relative_to(prefix))
+            parents = [
+                str(parent.relative_to(prefix))
+                for parent in path.parents
+                if parent != prefix and prefix in parent.parents or parent == prefix
+            ]
+            if is_ignored(relative, patterns) or any(
+                is_ignored(parent, patterns) for parent in parents if parent != "."
+            ):
+                dropped.append(relative)
+    return dropped
+
+
+def test_the_root_image_contains_every_backend_source_file() -> None:
+    """The single-service image is built from the repository root."""
+    dropped = excluded_sources(
+        REPO / ".dockerignore",
+        [REPO / "backend" / "app", REPO / "backend" / "worker"],
+        REPO,
+    )
+    assert dropped == [], (
+        "These source files would be missing from the deployed image, which builds and "
+        f"then fails on import: {dropped}"
+    )
+
+
+def test_the_backend_only_image_contains_every_backend_source_file() -> None:
+    """`backend/Dockerfile` is built with `backend/` as its context."""
+    backend = REPO / "backend"
+    dropped = excluded_sources(
+        backend / ".dockerignore",
+        [backend / "app", backend / "worker"],
+        backend,
+    )
+    assert dropped == [], f"Missing from the backend image: {dropped}"
+
+
+@pytest.mark.parametrize(
+    "dockerignore",
+    [Path(".dockerignore"), Path("backend/.dockerignore")],
+)
+def test_a_secret_or_a_client_document_is_never_copied_in(dockerignore: Path) -> None:
+    """The reason these files exist. A build context is a directory, not the git index.
+
+    `.env` is gitignored, so it never reaches a git-based deploy — but `docker build`
+    copies the working directory, so an untracked secret would be sent without this.
+    """
+    patterns = load_patterns(REPO / dockerignore)
+    prefix = "backend/" if dockerignore == Path(".dockerignore") else ""
+
+    assert is_ignored(f"{prefix}.env", patterns)
+    assert is_ignored(f"{prefix}storage", patterns)
+    assert is_ignored(f"{prefix}storage/clients/acme/statement.pdf", patterns)
+    assert is_ignored(f"{prefix}local.sqlite3", patterns)
+    # ...without taking the package that shares the name.
+    assert not is_ignored(f"{prefix}app/storage", patterns)
+    assert not is_ignored(f"{prefix}app/storage/s3.py", patterns)

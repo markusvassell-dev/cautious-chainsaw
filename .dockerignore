@@ -28,6 +28,10 @@ frontend/dist/
 **/.env
 **/.env.*
 !**/.env.example
-**/storage/
+# The local document directory, named exactly. NOT `**/storage/` — that also matches
+# `backend/app/storage/`, which is the document-store *package*, and excluding it produces
+# an image that builds cleanly and then dies on startup with
+# `ModuleNotFoundError: No module named 'app.storage'`.
+backend/storage/
 **/*.sqlite3
 **/*.db

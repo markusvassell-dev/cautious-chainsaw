@@ -46,6 +46,13 @@ RUN pip install --upgrade pip && pip install ".[s3,ai]"
 
 COPY --from=dashboard /build/dist /app/frontend_dist
 
+# Import the application at build time. Creating the SQLAlchemy engine does not open a
+# connection, so this needs nothing but the code — and it turns a whole class of packaging
+# mistake into a failed build instead of a container that starts, runs its migrations, and
+# then dies on the first import. A `.dockerignore` pattern once matched `app/storage/` and
+# removed a package from the image; everything looked healthy until deploy.
+RUN python -c "import app.main"
+
 # This process handles client financial data and executes AI-directed file handling. It
 # has no reason to be root.
 RUN useradd --create-home --uid 10001 appuser && chown -R appuser:appuser /app
