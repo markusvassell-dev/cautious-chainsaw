@@ -1,0 +1,33 @@
+# Build context for the root Dockerfile, which copies backend/ and frontend/.
+# A build context is the working directory, not the git index, so untracked files are
+# copied unless they are named here.
+
+.git/
+docs/
+scripts/
+
+# Python
+**/.venv/
+**/venv/
+**/__pycache__/
+**/*.py[cod]
+**/*.egg-info/
+**/.pytest_cache/
+**/.ruff_cache/
+**/.mypy_cache/
+**/htmlcov/
+**/.coverage
+backend/tests/
+
+# Node — reinstalled inside the image, and a host build would be the wrong platform.
+**/node_modules/
+frontend/dist/
+
+# Never build a secret or a client document into an image.
+.env
+**/.env
+**/.env.*
+!**/.env.example
+**/storage/
+**/*.sqlite3
+**/*.db

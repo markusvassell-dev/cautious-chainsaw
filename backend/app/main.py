@@ -41,6 +41,7 @@ from app.core.bootstrap import ensure_bootstrap_admin
 from app.core.deps import get_current_user
 from app.core.http import HSTS_HEADER, SECURITY_HEADERS
 from app.db import SessionLocal
+from app.spa import mount_dashboard
 
 settings = get_settings()
 
@@ -138,10 +139,17 @@ for router in protected:
     app.include_router(router, dependencies=[Depends(get_current_user)])
 
 
-@app.get("/", tags=["system"])
-def root() -> dict[str, str]:
-    return {
-        "service": "Client Bookkeeping Automation",
-        "version": app.version,
-        "docs": "/docs",
-    }
+# The dashboard, when this process is serving it too. Mounted after every router, because
+# it ends in a catch-all that has to fall behind them rather than in front. Inert unless
+# FRONTEND_DIST_PATH is set — see app/spa.py.
+_serving_dashboard = mount_dashboard(app, settings.frontend_dist_path)
+
+if not _serving_dashboard:
+
+    @app.get("/", tags=["system"])
+    def root() -> dict[str, str]:
+        return {
+            "service": "Client Bookkeeping Automation",
+            "version": app.version,
+            "docs": "/docs",
+        }

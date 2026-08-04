@@ -1,13 +1,57 @@
 # Railway deployment checklist
 
-Five services: **API**, **worker**, **frontend**, **PostgreSQL**, **Redis**. The first three
-build from this repository; the last two are Railway plugins.
+There are two ways to do this. **Start with the first.**
+
+## The short way: one service
+
+The repository root builds an image containing the dashboard *and* the API, with the API
+serving the built dashboard. Railway builds the repository root by default, so this needs
+**no service settings at all** — no root directory, no config file path. Add the variables
+below and deploy.
+
+It is also the better arrangement, not merely the easier one. One origin means the session
+cookie stays `SameSite=Lax`, which is what stops a third-party page making an authenticated
+request for a logged-in user; CORS never applies; and there is no build-time API URL to
+keep in step with a domain. Three settings that can each be wrong simply do not exist.
+
+| Setting | Value |
+|---|---|
+| Root directory | *leave empty* |
+| Config file | `railway.json` (the default, at the repository root) |
+| Builder | from `railway.json` — the root `Dockerfile` |
+| Health check | `/health` |
+
+Variables — everything else has a working default:
+
+```
+DATABASE_URL              ${{Postgres.DATABASE_URL}}
+REDIS_URL                 ${{Redis.REDIS_URL}}
+SECRET_KEY                <64+ random chars — see below>
+ENVIRONMENT               production
+DOCUMENT_STORE_BACKEND    local
+DOCUMENT_STORAGE_PATH     /data/documents
+BOOTSTRAP_ADMIN_EMAIL     <your email — first login only>
+BOOTSTRAP_ADMIN_PASSWORD  <strong temporary password>
+```
+
+Add a **volume** mounted at `/data`, generate a domain, and that is the deployment. No
+`CORS_ORIGINS`, no `SESSION_COOKIE_SAMESITE`, no `VITE_API_BASE_URL` — all three are for
+the split deployment below.
+
+The worker is still a second service when you want AI runs; see §3. Because a Railway
+volume attaches to exactly one service, the worker cannot share the API's volume, so
+switch `DOCUMENT_STORE_BACKEND` to `s3` before adding it — see *Document storage* below.
+
+## The long way: separate services
+
+Three services, if you would rather scale or deploy the dashboard independently. §1 below
+applies either way — both arrangements need PostgreSQL and Redis. §2 to §4 describe this
+one.
 
 > **Set the root directory first.** This repository is a monorepo — `backend/` and
-> `frontend/` — with nothing buildable at the top level. A service left pointing at the
-> repository root fails during build with *"Railpack could not determine how to build the
-> app"* and a listing of the top-level folders. That message means the root directory is
-> unset, not that anything is wrong with the code. Each of the three services needs its own
+> `frontend/` — and the *subdirectories* are what each of these services builds. A service
+> left pointing at the repository root builds the single-service image above instead, which
+> is not what you want here. Each service needs its own
 > **Settings → Source → Root Directory**: `backend`, `backend`, `frontend`.
 
 ## 1. Create the project and data stores
@@ -116,6 +160,9 @@ redeploy the API. Credentialed requests will not work against a wildcard origin,
 why this is a specific value rather than `*`.
 
 ## One origin or two
+
+Only relevant to the split deployment — the single-service image is one origin by
+construction and needs none of this.
 
 This decides one variable, and getting it wrong produces the most confusing failure the
 app has: **login returns 200 and every request after it returns 401.**

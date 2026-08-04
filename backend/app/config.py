@@ -57,6 +57,11 @@ class Settings(BaseSettings):
     #: different sites. Under `lax` a cross-site `fetch` simply omits the cookie, so login
     #: appears to succeed and every request after it is a 401. `none` requires HTTPS.
     session_cookie_samesite: str = "lax"
+    #: Where the built dashboard lives, when this process is serving it as well as the
+    #: API. Empty — the default, and what development uses — means it serves the API only
+    #: and Vite serves the dashboard. Set by the root Dockerfile, which builds both into
+    #: one image so that a deployment is one service on one origin. See `app/spa.py`.
+    frontend_dist_path: str = ""
 
     # --- Data stores ------------------------------------------------------
     database_url: str = "postgresql+psycopg://bookkeeping:bookkeeping@localhost:5432/bookkeeping"
