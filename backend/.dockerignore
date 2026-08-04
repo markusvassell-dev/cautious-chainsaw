@@ -13,3 +13,6 @@ __pycache__/
 htmlcov/
 .coverage
 tests/
+# Local document storage. A build context is the working directory, not the git index, so
+# without this a developer's own client files would be copied into the image.
+storage/
