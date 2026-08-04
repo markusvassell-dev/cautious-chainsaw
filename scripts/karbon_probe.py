@@ -281,6 +281,8 @@ def probe_auth(client: KarbonProbeClient) -> tuple[ProbeResult, bool]:
         consequence="Nothing else can be probed until this passes.",
     )
 
+    reached_the_api = False
+
     for mode in (APP_ID_AS_BEARER, ACCESS_KEY_AS_BEARER):
         description = (
             "Application ID as Bearer, Access Key as AccessKey"
@@ -289,6 +291,11 @@ def probe_auth(client: KarbonProbeClient) -> tuple[ProbeResult, bool]:
         )
         response = client.get_with_headers("Users", client.headers_for(mode), **{"$top": 1})
         result.add(f"[{description}] {describe(response, 'Users?$top=1')}")
+
+        # Any HTTP response at all — including a 401 — means the request arrived and
+        # Karbon answered. No response means it never got there, which is a different
+        # problem with a different fix.
+        reached_the_api = reached_the_api or response is not None
 
         if response is not None and response.status_code == 200:
             client.use_header_mode(mode)
@@ -300,12 +307,26 @@ def probe_auth(client: KarbonProbeClient) -> tuple[ProbeResult, bool]:
             return result, True
 
     result.status = UNSUPPORTED
-    result.detail = (
-        "Neither arrangement authenticated. Check that KARBON_APPLICATION_ID and "
-        "KARBON_ACCESS_KEY are both correct and that API access is enabled for this "
-        "tenant. The Application ID comes from registering an application in the Karbon "
-        "developer portal; the Access Key from Settings > Connected Apps > Manage."
-    )
+    if not reached_the_api:
+        # Never blame the credentials for a network failure. Nothing was authenticated
+        # because nothing was asked — a corporate proxy, an egress policy or a firewall
+        # refusing the connection produces exactly this, and sending somebody to re-check
+        # keys that are perfectly good is the least helpful thing this script could do.
+        result.detail = (
+            f"Could not reach {client.base_url} at all — every attempt failed before "
+            "Karbon could answer, so this says nothing about whether the credentials are "
+            "right. Check outbound network access to the Karbon API from this machine "
+            "(proxy, firewall or egress policy), then run the probe again. The transport "
+            "errors above name the underlying failure."
+        )
+    else:
+        result.detail = (
+            "Karbon answered but refused both arrangements. Check that "
+            "KARBON_APPLICATION_ID and KARBON_ACCESS_KEY are both correct and that API "
+            "access is enabled for this tenant. The Application ID comes from registering "
+            "an application in the Karbon developer portal; the Access Key from "
+            "Settings > Connected Apps > Manage."
+        )
     return result, False
 
 
