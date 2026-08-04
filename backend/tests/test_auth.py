@@ -6,10 +6,13 @@ route is reachable without a session. These tests assert both.
 
 from __future__ import annotations
 
+import pytest
 from fastapi.testclient import TestClient
+from pydantic import ValidationError
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.config import Settings, get_settings
 from app.core.security import SESSION_COOKIE_NAME, hash_password, verify_password
 from app.models.audit import AuditAction, AuditEvent
 from app.models.user import User, UserSession
@@ -177,3 +180,55 @@ def test_failed_login_is_audited_even_though_the_request_fails(
     assert events[0].actor_email == admin_user.email
     # The attempted password must not be recorded.
     assert "wrong" not in str(events[0].detail)
+
+
+def test_the_session_cookie_can_be_set_for_a_cross_domain_dashboard(
+    client: TestClient, admin_user: User, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`SameSite=Lax` silently breaks a split-domain deployment, so `none` has to work.
+
+    On the standard Railway setup the dashboard and the API get two different
+    `*.up.railway.app` subdomains, which are different sites. Under `lax` the browser
+    accepts the cookie at login and then never sends it again, so every screen reports an
+    expired session and the logs show nothing wrong. This is the escape hatch, and it has
+    to carry `Secure` — browsers reject `SameSite=None` without it.
+    """
+    get_settings.cache_clear()
+    monkeypatch.setenv("SESSION_COOKIE_SAMESITE", "none")
+    try:
+        response = client.post(
+            "/api/auth/login", json={"email": admin_user.email, "password": ADMIN_PASSWORD}
+        )
+        assert response.status_code == 200
+        header = response.headers.get("set-cookie", "")
+        assert "samesite=none" in header.lower()
+        assert "Secure" in header
+        assert "HttpOnly" in header
+    finally:
+        get_settings.cache_clear()
+
+
+def test_lax_is_the_default_and_does_not_ask_for_secure_in_development(
+    client: TestClient, admin_user: User
+) -> None:
+    """The safer setting stays the default; only a deliberate change relaxes it."""
+    get_settings.cache_clear()
+    response = client.post(
+        "/api/auth/login", json={"email": admin_user.email, "password": ADMIN_PASSWORD}
+    )
+    header = response.headers.get("set-cookie", "")
+    assert "samesite=lax" in header.lower()
+    assert "Secure" not in header  # development is plain HTTP
+
+
+def test_a_nonsense_samesite_is_refused_at_startup(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A typo here would silently fall back to a browser default. Fail loudly instead."""
+    get_settings.cache_clear()
+    monkeypatch.setenv("SESSION_COOKIE_SAMESITE", "sometimes")
+    try:
+        with pytest.raises(ValidationError):
+            Settings()
+    finally:
+        get_settings.cache_clear()

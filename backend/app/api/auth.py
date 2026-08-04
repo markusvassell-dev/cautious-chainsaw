@@ -48,8 +48,10 @@ def _set_session_cookie(response: Response, token: str) -> None:
         key=SESSION_COOKIE_NAME,
         value=token,
         httponly=True,  # not readable from JavaScript
-        secure=settings.is_production,  # HTTPS-only once deployed
-        samesite="lax",
+        # HTTPS-only once deployed. `SameSite=None` is meaningless without it — browsers
+        # reject the pair — so a cross-domain deployment is an HTTPS deployment.
+        secure=settings.is_production or settings.session_cookie_samesite == "none",
+        samesite=settings.session_cookie_samesite,  # type: ignore[arg-type]
         max_age=settings.session_lifetime_minutes * 60,
         path="/",
     )
@@ -155,7 +157,17 @@ def logout(
     db.commit()
     # Set on the injected response so the header survives; returning a new Response
     # here would discard the cookie deletion.
-    response.delete_cookie(SESSION_COOKIE_NAME, path="/")
+    # The attributes have to match the ones it was set with, or the browser treats it as a
+    # different cookie and leaves the original in place. The session is revoked server-side
+    # either way, but a stale cookie left in the jar is a loose end nobody wants to explain.
+    settings = get_settings()
+    response.delete_cookie(
+        SESSION_COOKIE_NAME,
+        path="/",
+        secure=settings.is_production or settings.session_cookie_samesite == "none",
+        samesite=settings.session_cookie_samesite,  # type: ignore[arg-type]
+        httponly=True,
+    )
 
 
 @router.get("/me", response_model=UserRead)

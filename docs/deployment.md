@@ -3,6 +3,13 @@
 Five services: **API**, **worker**, **frontend**, **PostgreSQL**, **Redis**. The first three
 build from this repository; the last two are Railway plugins.
 
+> **Set the root directory first.** This repository is a monorepo — `backend/` and
+> `frontend/` — with nothing buildable at the top level. A service left pointing at the
+> repository root fails during build with *"Railpack could not determine how to build the
+> app"* and a listing of the top-level folders. That message means the root directory is
+> unset, not that anything is wrong with the code. Each of the three services needs its own
+> **Settings → Source → Root Directory**: `backend`, `backend`, `frontend`.
+
 ## 1. Create the project and data stores
 
 1. New Railway project, connected to this GitHub repository.
@@ -18,8 +25,14 @@ SQLAlchemy 2 requires, so you can reference the variable as-is.
 |---|---|
 | Root directory | `backend` |
 | Config file | `railway.json` (the default) |
+| Builder | from `railway.json` — the Dockerfile, not Nixpacks or Railpack |
 | Start command | from `railway.json` — runs migrations, then uvicorn |
 | Health check | `/health` |
+
+The Dockerfile is used deliberately rather than letting Railway detect the language. It
+installs `.[s3,ai]`, and those two extras are lazily imported: without them the app starts
+perfectly well and then fails at the first document write or the first run. A builder that
+guessed `pip install .` would produce a deployment that looks healthy and is not.
 
 Variables:
 
@@ -29,6 +42,7 @@ REDIS_URL                 ${{Redis.REDIS_URL}}
 SECRET_KEY                <64+ random chars — see below>
 ENVIRONMENT               production
 CORS_ORIGINS              https://<your-frontend-domain>
+SESSION_COOKIE_SAMESITE   none        # see "One origin or two" below
 KARBON_APPLICATION_ID     <Karbon developer portal — your registered application>
 KARBON_ACCESS_KEY         <Karbon > Settings > Connected Apps > Manage>
 DOCUMENT_STORE_BACKEND    s3
@@ -91,9 +105,35 @@ VITE_API_BASE_URL   https://<your-api-domain>
 This is a **build-time** variable in Vite: change it and you must redeploy, not just
 restart. Generate a public domain for this service too — it is the URL your team uses.
 
+The start command is `vite preview`, which serves the built `dist/` folder. It works and it
+is what the Vite toolchain gives you, but Vite's own documentation says it is not intended
+as a production server. It is fine for an internal dashboard behind Railway's router; if
+this ever faces anything wider, put the built assets behind a real static server or a CDN
+instead.
+
 Once the frontend domain exists, set `CORS_ORIGINS` on the API to exactly that origin and
 redeploy the API. Credentialed requests will not work against a wildcard origin, which is
 why this is a specific value rather than `*`.
+
+## One origin or two
+
+This decides one variable, and getting it wrong produces the most confusing failure the
+app has: **login returns 200 and every request after it returns 401.**
+
+The session is an HttpOnly cookie. A cookie marked `SameSite=Lax` is not sent on a
+cross-site `fetch`, and two `*.up.railway.app` subdomains are different sites — `up.railway.app`
+is on the Public Suffix List, so the browser does not treat them as related. The browser
+accepts the cookie at login, then declines to send it anywhere, and the dashboard reports an
+expired session while the API logs show nothing wrong at all.
+
+| Setup | `SESSION_COOKIE_SAMESITE` | Notes |
+|---|---|---|
+| **Two domains** — separate frontend and API services, each with its own Railway domain. The setup above. | `none` | Requires HTTPS, which Railway gives you. `CORS_ORIGINS` must name the frontend origin exactly. |
+| **One origin** — a single domain, with `/api` routed to the API. | `lax` (the default) | Better: `Lax` is what stops a third-party page making an authenticated request for a logged-in user, so keeping it is worth something. Needs a proxy in front of both services. |
+
+The API logs a warning at start-up when `CORS_ORIGINS` names a remote origin while
+`SESSION_COOKIE_SAMESITE` is still `lax`, because nothing else would connect those two
+settings for you.
 
 ## 5. Verify the deployment
 

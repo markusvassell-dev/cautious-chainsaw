@@ -8,7 +8,11 @@ WORKDIR /app
 
 # Dependency layer first so application edits do not invalidate the pip cache.
 COPY pyproject.toml ./
-RUN pip install --upgrade pip && pip install .
+# The extras are installed here rather than left optional. Both are lazily imported, so
+# without them the app boots happily and then fails at the first document write or the
+# first run — an error at 4pm on a Friday instead of one at build time. They add a few
+# tens of megabytes; the alternative is a deployment that looks healthy and is not.
+RUN pip install --upgrade pip && pip install ".[s3,ai]"
 
 COPY . .
 

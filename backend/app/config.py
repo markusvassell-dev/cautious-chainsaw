@@ -38,6 +38,15 @@ class Settings(BaseSettings):
     # a client can send any XFF it likes, and the login rate limiter counts per IP.
     trust_proxy_headers: bool = True
     session_lifetime_minutes: int = 720
+    #: `SameSite` on the session cookie. `lax` is right when the dashboard and the API
+    #: answer on the same origin, and it is the safer default because it is what stops a
+    #: third-party page making an authenticated request on a logged-in user's behalf.
+    #:
+    #: Set it to `none` when they are on **different** domains — which is what the
+    #: standard Railway deployment gives you, since two `*.up.railway.app` subdomains are
+    #: different sites. Under `lax` a cross-site `fetch` simply omits the cookie, so login
+    #: appears to succeed and every request after it is a 401. `none` requires HTTPS.
+    session_cookie_samesite: str = "lax"
 
     # --- Data stores ------------------------------------------------------
     database_url: str = "postgresql+psycopg://bookkeeping:bookkeeping@localhost:5432/bookkeeping"
@@ -173,6 +182,46 @@ class Settings(BaseSettings):
             if value.startswith("postgresql://"):
                 return value.replace("postgresql://", "postgresql+psycopg://", 1)
         return value
+
+    @field_validator("session_cookie_samesite", mode="before")
+    @classmethod
+    def _check_samesite(cls, value: object) -> object:
+        if isinstance(value, str):
+            lowered = value.strip().lower()
+            if lowered not in {"lax", "strict", "none"}:
+                raise ValueError(
+                    f"SESSION_COOKIE_SAMESITE must be lax, strict or none — got {value!r}"
+                )
+            return lowered
+        return value
+
+    @model_validator(mode="after")
+    def _warn_if_the_session_cookie_cannot_reach_the_dashboard(self) -> Settings:
+        """Say so at boot when the cookie policy and the CORS policy disagree.
+
+        Allowing a cross-origin dashboard while holding the cookie at `lax` produces the
+        single most confusing failure this app can have: login returns 200, the cookie is
+        set and then never sent again, and every screen reports that the session expired.
+        The two settings are related and nothing else would connect them, so this is worth
+        a line in the log rather than an afternoon.
+        """
+        if not self.is_production or self.session_cookie_samesite != "lax":
+            return self
+
+        external = [
+            origin
+            for origin in self.cors_origins
+            if origin and "localhost" not in origin and "127.0.0.1" not in origin
+        ]
+        if external:
+            logger.warning(
+                "CORS_ORIGINS allows %s but SESSION_COOKIE_SAMESITE is 'lax', so the "
+                "browser will not send the session cookie on requests from there. Set "
+                "SESSION_COOKIE_SAMESITE=none if the dashboard is on a different domain "
+                "from the API, or serve both from one origin.",
+                ", ".join(external),
+            )
+        return self
 
     @model_validator(mode="after")
     def _accept_deprecated_bearer_token(self) -> Settings:
