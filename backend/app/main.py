@@ -42,6 +42,7 @@ from app.core.deps import get_current_user
 from app.core.http import HSTS_HEADER, SECURITY_HEADERS
 from app.db import SessionLocal
 from app.spa import mount_dashboard
+from app.startup import startup_summary
 
 settings = get_settings()
 
@@ -54,6 +55,10 @@ logger = logging.getLogger(__name__)
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    # First, before anything that can fail. A container that never becomes healthy is
+    # otherwise silent about what it was configured to be — see app/startup.py.
+    logger.info(startup_summary(settings, dashboard_mounted=_serving_dashboard))
+
     if settings.is_production and settings.secret_key.startswith("dev-only"):
         raise RuntimeError(
             "SECRET_KEY is still the development default in a production environment. "

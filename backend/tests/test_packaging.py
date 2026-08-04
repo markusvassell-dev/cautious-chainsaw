@@ -18,6 +18,9 @@ from pathlib import Path
 
 import pytest
 
+from app.config import Settings
+from app.startup import redact_database_url, startup_summary
+
 REPO = Path(__file__).resolve().parents[2]
 
 
@@ -116,3 +119,46 @@ def test_a_secret_or_a_client_document_is_never_copied_in(dockerignore: Path) ->
     # ...without taking the package that shares the name.
     assert not is_ignored(f"{prefix}app/storage", patterns)
     assert not is_ignored(f"{prefix}app/storage/s3.py", patterns)
+
+
+# --- What the container says about itself ---------------------------------
+
+
+def test_the_startup_line_never_carries_a_credential() -> None:
+    """It is written to a platform log, so it has to be safe to paste anywhere.
+
+    Three deploys in a row failed with nothing in the log but a repeated traceback, and
+    the fix each time turned on one fact — which port, which database, which build. This
+    line carries those facts, which means it must carry no secrets.
+    """
+    settings = Settings(
+        database_url="postgresql+psycopg://bookuser:sup3rsecret@db.internal:5432/railway",
+        secret_key="a-real-signing-key",
+        anthropic_api_key="sk-ant-not-a-real-key",
+        karbon_access_key="karbon-secret",
+        bootstrap_admin_password="TempPassw0rd",
+    )
+    line = startup_summary(settings, dashboard_mounted=True)
+
+    for secret in (
+        "sup3rsecret",
+        "bookuser",
+        "a-real-signing-key",
+        "sk-ant-not-a-real-key",
+        "karbon-secret",
+        "TempPassw0rd",
+    ):
+        assert secret not in line, f"{secret!r} leaked into the start-up log"
+
+    # Still useful: the host and database name are the point of logging it at all.
+    assert "db.internal:5432/railway" in line
+    assert "ai=configured" in line
+
+
+def test_a_sqlite_url_survives_redaction_intact() -> None:
+    """No credentials to lose, and the path is the only informative part."""
+    assert redact_database_url("sqlite:////data/app.sqlite3") == "sqlite:////data/app.sqlite3"
+
+
+def test_an_unset_database_url_says_so() -> None:
+    assert redact_database_url("") == "(unset)"
