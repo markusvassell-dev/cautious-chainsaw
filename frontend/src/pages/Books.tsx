@@ -16,6 +16,7 @@ import {
   AlertTitle,
   Box,
   Button,
+  Checkbox,
   Chip,
   CircularProgress,
   Dialog,
@@ -44,8 +45,11 @@ import {
   TAX_ROLE_LABEL,
   formatMoney,
   hasRole,
+  TAX_ROLES,
   type Account,
   type ChartImportResult,
+  type GifiSuggestion,
+  type TaxRole,
   type ClientSettings,
   type FiscalPeriod,
   type ProposedPeriod,
@@ -54,7 +58,53 @@ import {
   type TrialBalanceImportResult,
 } from '../api/client';
 import { useAuth } from '../auth/AuthContext';
+import CcaPools from '../components/CcaPools';
+import HstReturns from '../components/HstReturns';
 import PageHeader from '../components/PageHeader';
+
+/**
+ * One editable GIFI cell.
+ *
+ * Local state while typing, saved on blur. Typing straight into the account's own record
+ * would fire a request per keystroke, and a four-digit code would be rejected three times
+ * on the way to being valid.
+ */
+function GifiCell({
+  account,
+  onSave,
+}: {
+  account: Account;
+  onSave: (account: Account, change: Partial<Account>) => Promise<void>;
+}) {
+  const [draft, setDraft] = useState(account.gifi_code);
+
+  // Somebody else's change, or an applied suggestion, should show here.
+  useEffect(() => setDraft(account.gifi_code), [account.gifi_code]);
+
+  const malformed = draft.trim() !== '' && !/^\d{4}$/.test(draft.trim());
+
+  return (
+    <TextField
+      size="small"
+      fullWidth
+      variant="standard"
+      placeholder="1000"
+      value={draft}
+      error={malformed}
+      helperText={malformed ? 'Four digits' : undefined}
+      onChange={(event) => setDraft(event.target.value)}
+      onBlur={() => {
+        const next = draft.trim();
+        if (next === account.gifi_code) return;
+        if (malformed) {
+          setDraft(account.gifi_code);
+          return;
+        }
+        void onSave(account, { gifi_code: next });
+      }}
+    />
+  );
+}
 
 export default function Books() {
   const { user } = useAuth();
@@ -80,6 +130,14 @@ export default function Books() {
   const [draftEnd, setDraftEnd] = useState('');
   const [locking, setLocking] = useState<FiscalPeriod | null>(null);
   const [lockNote, setLockNote] = useState('');
+
+  const [suggestions, setSuggestions] = useState<GifiSuggestion[] | null>(null);
+  const [accepted, setAccepted] = useState<Record<number, boolean>>({});
+
+  // The period the T2 setup below belongs to. The API defaults to the same one, but the
+  // page has to say which it is — CCA pools carry forward, and editing the wrong year's
+  // opening UCC is a mistake nothing downstream would catch.
+  const openPeriod = periods.find((period) => period.status === 'open') ?? null;
 
   const chartInput = useRef<HTMLInputElement>(null);
   const tbInput = useRef<HTMLInputElement>(null);
@@ -165,6 +223,73 @@ export default function Books() {
       await loadClient(selected);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not change the lock');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  /**
+   * Save one field of one account.
+   *
+   * Kept per-field and per-row rather than behind a form with a Save button: mapping a
+   * chart is dozens of small independent decisions, and a batched form turns a wrong
+   * click on one row into a reason to redo the other forty.
+   */
+  async function patchAccount(account: Account, change: Partial<Account>) {
+    setError(null);
+    try {
+      const updated = await api.patch<Account>(
+        `/api/clients/${encodeURIComponent(selected)}/accounts/${account.id}`,
+        change,
+      );
+      setAccounts((current) =>
+        current.map((row) => (row.id === updated.id ? updated : row)),
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not save that account');
+      // Put the row back to what the server has, so the cell never shows a value that
+      // was refused.
+      await loadClient(selected);
+    }
+  }
+
+  async function loadSuggestions() {
+    setBusy(true);
+    setError(null);
+    try {
+      const found = await api.get<GifiSuggestion[]>(
+        `/api/gifi/suggestions/${encodeURIComponent(selected)}`,
+      );
+      setSuggestions(found);
+      // Nothing is ticked to begin with. A dialog that arrives pre-accepted is a dialog
+      // people dismiss without reading, which is the opposite of what it is for.
+      setAccepted({});
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not work out any suggestions');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function applySuggestions() {
+    const mapping: Record<number, string> = {};
+    for (const suggestion of suggestions ?? []) {
+      if (accepted[suggestion.account_id]) {
+        mapping[suggestion.account_id] = suggestion.suggested_code;
+      }
+    }
+    setBusy(true);
+    setError(null);
+    try {
+      const changed = await api.post<number>(
+        `/api/gifi/apply/${encodeURIComponent(selected)}`,
+        mapping,
+      );
+      setNotice(`${changed} account(s) mapped.`);
+      setSuggestions(null);
+      await loadClient(selected);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not apply those codes');
     } finally {
       setBusy(false);
     }
@@ -393,6 +518,13 @@ export default function Books() {
                   >
                     Import chart
                   </Button>
+                  <Button
+                    size="small"
+                    disabled={busy || accounts.length === 0}
+                    onClick={() => void loadSuggestions()}
+                  >
+                    Suggest GIFI codes
+                  </Button>
                 </>
               )}
             </Stack>
@@ -426,9 +558,34 @@ export default function Books() {
                         <TableCell>{account.code}</TableCell>
                         <TableCell>{account.name}</TableCell>
                         <TableCell>{ACCOUNT_TYPE_LABEL[account.type]}</TableCell>
-                        <TableCell>{account.gifi_code || '—'}</TableCell>
-                        <TableCell>
-                          {account.tax_role === 'none' ? (
+                        <TableCell sx={{ width: 110 }}>
+                          {canManage ? (
+                            <GifiCell account={account} onSave={patchAccount} />
+                          ) : (
+                            account.gifi_code || '—'
+                          )}
+                        </TableCell>
+                        <TableCell sx={{ width: 210 }}>
+                          {canManage ? (
+                            <TextField
+                              select
+                              size="small"
+                              fullWidth
+                              variant="standard"
+                              value={account.tax_role}
+                              onChange={(event) =>
+                                void patchAccount(account, {
+                                  tax_role: event.target.value as TaxRole,
+                                })
+                              }
+                            >
+                              {TAX_ROLES.map((role) => (
+                                <MenuItem key={role} value={role}>
+                                  {role === 'none' ? 'None' : TAX_ROLE_LABEL[role]}
+                                </MenuItem>
+                              ))}
+                            </TextField>
+                          ) : account.tax_role === 'none' ? (
                             '—'
                           ) : (
                             <Chip
@@ -445,6 +602,34 @@ export default function Books() {
               </TableContainer>
             )}
           </Paper>
+
+          {/* --- The T2 inputs ---
+              Both are scoped to the open period, because both are things you set up once
+              a year and then leave alone. Named on screen so nobody edits last year's
+              pools believing they are this year's. */}
+          {openPeriod === null ? (
+            <Alert severity="info">
+              Open a fiscal period to set up CCA pools and record HST returns against it.
+            </Alert>
+          ) : (
+            <>
+              <Typography variant="overline" color="text.secondary">
+                Tax setup — {openPeriod.label}
+              </Typography>
+              <CcaPools
+                clientRef={selected}
+                periodId={openPeriod.id}
+                canManage={canManage}
+                onError={(message) => (message ? setError(message) : setError(null))}
+              />
+              <HstReturns
+                clientRef={selected}
+                periodId={openPeriod.id}
+                canManage={canManage}
+                onError={(message) => (message ? setError(message) : setError(null))}
+              />
+            </>
+          )}
 
           {/* --- Trial balance and the opening tie-out --- */}
           <Paper variant="outlined" sx={{ p: 3 }}>
@@ -651,6 +836,82 @@ export default function Books() {
             onClick={() => locking && void setLock(locking, true)}
           >
             Lock period
+          </Button>
+        </DialogActions>
+      </Dialog>
+
+      {/* --- GIFI suggestions ---
+          Offered one at a time with a tick box each. The API takes an explicit
+          account-to-code mapping rather than "apply all" for the same reason: the
+          accountant agreeing to each one is the point of the step. */}
+      <Dialog
+        open={suggestions !== null}
+        onClose={() => setSuggestions(null)}
+        maxWidth="md"
+        fullWidth
+      >
+        <DialogTitle>Suggested GIFI codes</DialogTitle>
+        <DialogContent>
+          {suggestions !== null && suggestions.length === 0 ? (
+            <Alert severity="info">
+              Nothing to suggest. Either every account already carries a code, or the
+              names on the ones that do not are too unlike anything in the list to guess
+              from — set those by hand.
+            </Alert>
+          ) : (
+            <>
+              <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
+                Matched on account name against a working subset of the CRA index. Tick
+                the ones you agree with; anything left unticked is unchanged, and any
+                four-digit code can still be typed straight into the table.
+              </Typography>
+              <Table size="small">
+                <TableHead>
+                  <TableRow>
+                    <TableCell padding="checkbox" />
+                    <TableCell>Account</TableCell>
+                    <TableCell>Suggested</TableCell>
+                  </TableRow>
+                </TableHead>
+                <TableBody>
+                  {(suggestions ?? []).map((suggestion) => (
+                    <TableRow key={suggestion.account_id}>
+                      <TableCell padding="checkbox">
+                        <Checkbox
+                          size="small"
+                          checked={accepted[suggestion.account_id] ?? false}
+                          onChange={(event) =>
+                            setAccepted((current) => ({
+                              ...current,
+                              [suggestion.account_id]: event.target.checked,
+                            }))
+                          }
+                        />
+                      </TableCell>
+                      <TableCell>
+                        {suggestion.account_code} {suggestion.account_name}
+                      </TableCell>
+                      <TableCell>
+                        <strong>{suggestion.suggested_code}</strong>{' '}
+                        <Typography variant="caption" color="text.secondary">
+                          {suggestion.suggested_label}
+                        </Typography>
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            </>
+          )}
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setSuggestions(null)}>Close</Button>
+          <Button
+            variant="contained"
+            disabled={busy || Object.values(accepted).every((on) => !on)}
+            onClick={() => void applySuggestions()}
+          >
+            Apply ticked
           </Button>
         </DialogActions>
       </Dialog>

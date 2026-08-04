@@ -339,6 +339,15 @@ it has been confirmed, and the Excel package writes "NOT CONFIRMED" against each
 Re-proposing never overwrites a confirmed line — once a person has put their figure on the
 worksheet, nothing recomputes it away.
 
+`proposed_amount` carries the other half of it. Confirming a line at something other than
+the figure the system worked out is an **override**, and an override has to stay visible:
+the proposal is kept, the amount column shows the superseded figure struck through, and the
+basis is rewritten to record that a person took a different view. Leaving the proposal's
+arithmetic in place beside a different number would produce a working paper that argues
+with itself, and a reviewer could not tell whether the number or the note was the wrong
+one. That a human disagreed with the machine is exactly the line a reviewer should read
+first, so it is never quietly overwritten.
+
 Three related refusals:
 
 - **A CCA claim is not maximised for you.** Claiming less than the maximum is an ordinary,

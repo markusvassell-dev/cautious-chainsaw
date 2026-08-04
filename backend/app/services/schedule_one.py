@@ -196,6 +196,7 @@ def propose(
             db.add(item)
         item.amount = amount
         item.basis = basis
+        item.proposed_amount = amount
         item.position = position
         items.append(item)
 
@@ -235,6 +236,25 @@ def _candidate(
     names = ", ".join(account.label for account in tagged[:4])
     proportion = f" × {standard.proportion}" if standard.proportion != Decimal("1") else ""
     return amount, f"{names}{proportion} = {money(amount)}"
+
+
+#: Marks a basis that has already been rewritten, so confirming twice does not nest one
+#: override note inside another.
+OVERRIDE_PREFIX = "Entered by hand."
+
+
+def _override_basis(proposed: Decimal, basis: str) -> str:
+    """The basis for a line the accountant confirmed at a different figure.
+
+    The proposal is quoted rather than thrown away — a reviewer needs to see both what
+    the system worked out and that a person disagreed with it.
+    """
+    if basis.startswith(OVERRIDE_PREFIX):
+        return basis
+    original = basis.strip()
+    if not original:
+        return f"{OVERRIDE_PREFIX} Nothing was proposed for this line."
+    return f"{OVERRIDE_PREFIX} The system proposed {money(proposed)} — {original}"[:400]
 
 
 @dataclass
@@ -299,8 +319,18 @@ def confirm(
     amount: Decimal | None = None,
     note: str = "",
 ) -> ScheduleOneItem:
-    """Record that a person has decided this line."""
-    if amount is not None:
+    """Record that a person has decided this line.
+
+    Where the confirmed figure differs from the one proposed, the basis is rewritten to
+    say so. Leaving the proposal's arithmetic in place beside a different number would
+    produce a working paper that contradicts itself — "× 0.5 = 12,000.00" next to a
+    column reading 11,500.00 reads as a mistake, and a reviewer cannot tell whether the
+    number or the note is the wrong one. The proposal is kept rather than discarded,
+    because *that* the accountant took a different view is the part worth reviewing.
+    """
+    if amount is not None and amount != item.amount:
+        proposed = item.proposed_amount if item.proposed_amount is not None else item.amount
+        item.basis = _override_basis(proposed, item.basis)
         item.amount = amount
     item.is_confirmed = True
     item.confirmed_by_id = actor.id

@@ -344,6 +344,76 @@ def test_reproposing_never_overwrites_a_confirmed_figure(
     assert item.amount == Decimal("1.00")
 
 
+def test_confirming_a_different_figure_rewrites_the_basis(
+    db: Session, with_documents: WorkItem, admin_user: User  # noqa: F811
+) -> None:
+    """A working paper must not carry arithmetic that contradicts the number beside it."""
+    run = prepared(db, with_documents)
+    tag(db, "6100", TaxRole.MEALS_AND_ENTERTAINMENT)
+    propose(db, run)
+    db.commit()
+
+    item = db.scalar(select(ScheduleOneItem).where(ScheduleOneItem.line_key == "meals_50"))
+    proposed_basis = item.basis
+    assert "10,000.00" in proposed_basis  # 20,000 halved
+
+    confirm(db, item, actor=admin_user, amount=Decimal("9500"))
+    db.commit()
+
+    # The old arithmetic no longer stands alone beside a different figure.
+    assert item.basis != proposed_basis
+    assert item.basis.startswith("Entered by hand.")
+    # But what the system worked out is kept — that a person disagreed is the reviewable
+    # fact, and it is lost if confirming simply overwrites.
+    assert "10,000.00" in item.basis
+    assert item.proposed_amount == Decimal("10000.00")
+    assert item.amount == Decimal("9500.00")
+    assert item.is_overridden
+
+
+def test_confirming_the_proposed_figure_leaves_the_basis_alone(
+    db: Session, with_documents: WorkItem, admin_user: User  # noqa: F811
+) -> None:
+    """Agreeing with the proposal is not an override, and must not read like one."""
+    run = prepared(db, with_documents)
+    tag(db, "6100", TaxRole.MEALS_AND_ENTERTAINMENT)
+    propose(db, run)
+    db.commit()
+
+    item = db.scalar(select(ScheduleOneItem).where(ScheduleOneItem.line_key == "meals_50"))
+    proposed_basis = item.basis
+
+    confirm(db, item, actor=admin_user, amount=Decimal("10000.00"))
+    db.commit()
+
+    assert item.basis == proposed_basis
+    assert "Entered by hand" not in item.basis
+    assert item.is_overridden is False
+    assert item.is_confirmed
+
+
+def test_confirming_twice_does_not_nest_the_override_note(
+    db: Session, with_documents: WorkItem, admin_user: User  # noqa: F811
+) -> None:
+    """Changing your mind twice records one override, not one wrapped inside another."""
+    run = prepared(db, with_documents)
+    tag(db, "6100", TaxRole.MEALS_AND_ENTERTAINMENT)
+    propose(db, run)
+    db.commit()
+
+    item = db.scalar(select(ScheduleOneItem).where(ScheduleOneItem.line_key == "meals_50"))
+    confirm(db, item, actor=admin_user, amount=Decimal("9500"))
+    db.commit()
+    confirm(db, item, actor=admin_user, amount=Decimal("9000"))
+    db.commit()
+
+    assert item.basis.count("Entered by hand.") == 1
+    # Still the system's figure that is quoted, not the intermediate one.
+    assert "10,000.00" in item.basis
+    assert "9,500.00" not in item.basis
+    assert item.amount == Decimal("9000.00")
+
+
 def test_meals_are_proposed_at_half(db: Session, with_documents: WorkItem) -> None:  # noqa: F811
     """s.67.1 denies half — and the guidance says to check before confirming."""
     run = prepared(db, with_documents)
@@ -691,3 +761,35 @@ def test_the_workbook_carries_the_gifi_and_the_tax_worksheets(
     # An unconfirmed figure must never read as a final one.
     assert "NOT CONFIRMED" in text
     assert "15(2)" in text
+
+
+def test_the_working_trial_balance_is_served_not_only_written_to_excel(
+    admin_client: TestClient, db: Session, with_documents: WorkItem  # noqa: F811
+) -> None:
+    """Every T2 figure derives from this, so it has to be checkable on screen.
+
+    It was reachable only by generating and downloading the workbook, which meant
+    "where did that number come from" could not be answered without leaving the app.
+    """
+    run = prepared(db, with_documents)
+    db.commit()
+
+    response = admin_client.get(f"/api/runs/{run.id}/working-trial-balance")
+    assert response.status_code == 200
+    body = response.json()
+
+    # The three column pairs a working paper needs, and a total that foots.
+    assert body["lines"], "the working trial balance came back with no lines"
+    first = body["lines"][0]
+    for column in (
+        "unadjusted_debit",
+        "unadjusted_credit",
+        "adjustment_debit",
+        "adjustment_credit",
+        "adjusted_debit",
+        "adjusted_credit",
+        "was_adjusted",
+    ):
+        assert column in first
+    assert body["balances"] is True, body["out_by"]
+    assert Decimal(body["adjusted_debit"]) == Decimal(body["adjusted_credit"])

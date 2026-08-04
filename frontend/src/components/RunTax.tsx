@@ -26,6 +26,7 @@ import {
   Table,
   TableBody,
   TableCell,
+  TableContainer,
   TableHead,
   TableRow,
   Tooltip,
@@ -38,6 +39,7 @@ import {
   formatMoney,
   type BookkeepingRun,
   type GifiTrialBalance,
+  type WorkingTrialBalance,
   type HstReconciliation,
   type ScheduleEight,
   type ScheduleOne,
@@ -56,13 +58,14 @@ export default function RunTax({
   const [schedule8, setSchedule8] = useState<ScheduleEight | null>(null);
   const [loan, setLoan] = useState<ShareholderLoanWatch | null>(null);
   const [hst, setHst] = useState<HstReconciliation | null>(null);
+  const [working, setWorking] = useState<WorkingTrialBalance | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     setError(null);
     try {
-      const [g, s1, s8, l, h] = await Promise.all([
+      const [g, s1, s8, l, h, wtb] = await Promise.all([
         api.get<GifiTrialBalance>(`/api/runs/${run.id}/gifi-trial-balance`),
         api.get<ScheduleOne>(`/api/runs/${run.id}/schedule-1`),
         api.get<ScheduleEight>(
@@ -70,12 +73,14 @@ export default function RunTax({
         ),
         api.get<ShareholderLoanWatch>(`/api/runs/${run.id}/shareholder-loan`),
         api.get<HstReconciliation>(`/api/runs/${run.id}/hst`),
+        api.get<WorkingTrialBalance>(`/api/runs/${run.id}/working-trial-balance`),
       ]);
       setGifi(g);
       setSchedule1(s1);
       setSchedule8(s8);
       setLoan(l);
       setHst(h);
+      setWorking(wtb);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not load the T2 panel');
     }
@@ -118,6 +123,112 @@ export default function RunTax({
           {error}
         </Alert>
       )}
+
+      {/* --- The working trial balance ---
+          First, because every figure below is derived from it. "Where did that number
+          come from" should be answerable on the screen rather than only by opening the
+          workbook. */}
+      <Accordion disableGutters variant="outlined">
+        <AccordionSummary expandIcon={<ExpandMoreIcon />}>
+          <Typography variant="subtitle2" sx={{ flexGrow: 1 }}>
+            Working trial balance
+          </Typography>
+          {working && !working.balances && (
+            <Chip size="small" color="error" label="does not balance" sx={{ mr: 1 }} />
+          )}
+        </AccordionSummary>
+        <AccordionDetails>
+          {working === null ? null : (
+            <>
+              {!working.has_unadjusted && (
+                <Alert severity="info" sx={{ mb: 2 }}>
+                  No client trial balance was imported, so the unadjusted columns are nil
+                  and the adjusted column is this run's entries alone. Import one on the
+                  Chart &amp; periods page to see the movement.
+                </Alert>
+              )}
+              {working.notes.map((note) => (
+                <Alert key={note} severity="warning" sx={{ mb: 1 }}>
+                  {note}
+                </Alert>
+              ))}
+              <TableContainer sx={{ maxHeight: 420 }}>
+                <Table size="small" stickyHeader>
+                  <TableHead>
+                    <TableRow>
+                      <TableCell>Account</TableCell>
+                      <TableCell align="right">Unadjusted Dr</TableCell>
+                      <TableCell align="right">Unadjusted Cr</TableCell>
+                      <TableCell align="right">Adjustments Dr</TableCell>
+                      <TableCell align="right">Adjustments Cr</TableCell>
+                      <TableCell align="right">Adjusted Dr</TableCell>
+                      <TableCell align="right">Adjusted Cr</TableCell>
+                    </TableRow>
+                  </TableHead>
+                  <TableBody>
+                    {working.lines.map((line) => (
+                      <TableRow
+                        key={line.account_code}
+                        // A line this run moved is the one worth looking at.
+                        sx={{ fontWeight: line.was_adjusted ? 600 : 400 }}
+                      >
+                        <TableCell>
+                          {line.account_code} {line.account_name}
+                        </TableCell>
+                        <TableCell align="right">
+                          {formatMoney(line.unadjusted_debit)}
+                        </TableCell>
+                        <TableCell align="right">
+                          {formatMoney(line.unadjusted_credit)}
+                        </TableCell>
+                        <TableCell align="right">
+                          {formatMoney(line.adjustment_debit)}
+                        </TableCell>
+                        <TableCell align="right">
+                          {formatMoney(line.adjustment_credit)}
+                        </TableCell>
+                        <TableCell align="right">
+                          {formatMoney(line.adjusted_debit)}
+                        </TableCell>
+                        <TableCell align="right">
+                          {formatMoney(line.adjusted_credit)}
+                        </TableCell>
+                      </TableRow>
+                    ))}
+                    <TableRow>
+                      <TableCell sx={{ fontWeight: 600 }}>Total</TableCell>
+                      <TableCell align="right" sx={{ fontWeight: 600 }}>
+                        {formatMoney(working.unadjusted_debit)}
+                      </TableCell>
+                      <TableCell align="right" sx={{ fontWeight: 600 }}>
+                        {formatMoney(working.unadjusted_credit)}
+                      </TableCell>
+                      <TableCell align="right" sx={{ fontWeight: 600 }}>
+                        {formatMoney(working.adjustment_debit)}
+                      </TableCell>
+                      <TableCell align="right" sx={{ fontWeight: 600 }}>
+                        {formatMoney(working.adjustment_credit)}
+                      </TableCell>
+                      <TableCell align="right" sx={{ fontWeight: 600 }}>
+                        {formatMoney(working.adjusted_debit)}
+                      </TableCell>
+                      <TableCell align="right" sx={{ fontWeight: 600 }}>
+                        {formatMoney(working.adjusted_credit)}
+                      </TableCell>
+                    </TableRow>
+                  </TableBody>
+                </Table>
+              </TableContainer>
+              {!working.balances && (
+                <Alert severity="error" sx={{ mt: 2 }}>
+                  Out by {formatMoney(working.out_by)}. Nothing below this can be relied
+                  on until it foots.
+                </Alert>
+              )}
+            </>
+          )}
+        </AccordionDetails>
+      </Accordion>
 
       {/* --- Schedule 1 --- */}
       <Accordion disableGutters variant="outlined">
@@ -198,7 +309,22 @@ export default function RunTax({
                               </span>
                             </Tooltip>
                           </TableCell>
-                          <TableCell align="right">{formatMoney(item.amount)}</TableCell>
+                          <TableCell align="right">
+                            {formatMoney(item.amount)}
+                            {/* An overridden line is not the same as a confirmed one —
+                                somebody looked at the proposal and disagreed, and that
+                                is the line a reviewer should read first. */}
+                            {item.is_overridden && (
+                              <Typography
+                                variant="caption"
+                                color="text.secondary"
+                                display="block"
+                                sx={{ textDecoration: 'line-through' }}
+                              >
+                                {formatMoney(item.proposed_amount ?? '0')}
+                              </Typography>
+                            )}
+                          </TableCell>
                           <TableCell sx={{ color: 'text.secondary', fontSize: '0.8rem' }}>
                             {item.basis}
                           </TableCell>

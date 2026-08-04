@@ -41,6 +41,7 @@ from app.schemas import (
     ShareholderLoanRead,
     TaxRateRead,
     TaxRateUpsert,
+    WorkingTrialBalanceRead,
 )
 from app.services import gifi as gifi_service
 from app.services.cca import (
@@ -58,6 +59,7 @@ from app.services.schedule_one import (
     reconciliation,
     shareholder_loan_watch,
 )
+from app.services.trial_balance import build_working
 
 logger = logging.getLogger(__name__)
 
@@ -190,6 +192,22 @@ def gifi_trial_balance(
     """The adjusted trial balance grouped by GIFI code — what a tax package imports."""
     run = _run_or_404(db, run_id)
     return GifiTrialBalanceRead.from_model(gifi_service.build(db, run))
+
+
+@t2_router.get("/working-trial-balance", response_model=WorkingTrialBalanceRead)
+def working_trial_balance(
+    run_id: int,
+    db: Session = Depends(get_db),
+    _: User = Depends(require_staff),
+) -> WorkingTrialBalanceRead:
+    """Unadjusted, adjustments, adjusted — the year-end working paper.
+
+    Every figure the T2 layer produces comes off this: Schedule 1's candidates, the GIFI
+    grouping, both watches. It is served in its own right because "where did that number
+    come from" should be answerable on the screen, not only by opening the workbook.
+    """
+    run = _run_or_404(db, run_id)
+    return WorkingTrialBalanceRead.from_model(build_working(db, run, approved_only=True))
 
 
 # --- Schedule 8 -----------------------------------------------------------

@@ -155,11 +155,50 @@ several of these tests exist only to prove it still does not.
   which is asserted with two separate clients rather than one, since a shared TestClient
   carries the admin's cookie and would make the 403 test vacuous.
 
-Two properties were mutation-checked. Removing the maximum-CCA cap fails the
-over-claim test rather than passing silently, and dropping the thousands separators from
-the money formatter fails both prose tests — the figures in a basis line and a watch
-summary sit beside a formatted column, and "3000.00" next to "3,000.00" reads as two
-different numbers.
+- **The basis never contradicts the amount** — confirming a line at a figure other than the
+  one proposed rewrites the basis to say so and quotes the proposal, because leaving "× 0.5
+  = 12,000.00" beside a column reading 11,500.00 produces a working paper that argues with
+  itself and gives a reviewer no way to tell which half is wrong. Confirming *at* the
+  proposed figure is not an override and must not read like one. Confirming twice records
+  one override rather than nesting a second inside the first, and it is still the system's
+  own figure that is quoted, not the intermediate one.
+- **The working trial balance is served, not only written to Excel** — it carries all three
+  column pairs and it foots. This test exists because it was for a while reachable only by
+  generating and downloading the workbook, so "where did that number come from" could not
+  be answered without leaving the app.
+
+Five properties were mutation-checked. Removing the maximum-CCA cap fails the over-claim
+test rather than passing silently; dropping the thousands separators from the money
+formatter fails both prose tests; skipping the basis rewrite on an override fails two
+tests; removing the re-entry guard nests one override note inside another; and rewriting
+the basis even when the confirmed figure agrees with the proposal fails the agreement test.
+
+## What tests could not have caught
+
+Three defects in this layer were found by running the application and looking at it. None
+would have failed a test, because in each case the backend was right and the seam was
+elsewhere:
+
+- **The GIFI trial balance rendered without totals.** The API had been sending
+  `total_debit`, `total_credit` and `balances` all along and the front end read none of
+  them. A trial balance whose entire purpose is to foot was showing no total.
+- **Figures inside server-generated prose were not thousands-separated**, so "claiming
+  31400.00" sat directly beside "31,400.00" in the amount column — one number written two
+  ways.
+- **Errors raised inside a dialog rendered behind it.** A duplicate CCA class returns 409;
+  the page's error banner showed the reason at the top of the page, under the modal
+  overlay. The user saw a dialog that would not close and no explanation.
+
+There is a fourth, worse than those three, and it is a lesson about *how* to verify rather
+than about what: the T2 layer shipped once with **no way to create any of its inputs from
+the application**. CCA pools, HST returns, tax rates and GIFI codes were reachable only by
+calling the API directly, and one panel told the user to set pools up on a page that had no
+such control. The browser check meant to catch this did not, because the scenario had been
+**seeded straight into SQLite** — it exercised every read path and not one write path.
+
+A verification that builds its own fixtures behind the application's back proves the
+application can display data. It proves nothing about whether anybody can enter it. Drive
+the write path, through the interface, the way a user would.
 
 ## What is not covered
 

@@ -1535,6 +1535,8 @@ class ScheduleOneItemRead(BaseModel):
     is_addition: bool
     amount: Decimal
     basis: str
+    proposed_amount: Decimal | None
+    is_overridden: bool
     is_confirmed: bool
     confirmed_by_email: str | None
     confirmed_at: datetime | None
@@ -1550,6 +1552,8 @@ class ScheduleOneItemRead(BaseModel):
             is_addition=model.is_addition,
             amount=model.amount,
             basis=model.basis,
+            proposed_amount=model.proposed_amount,
+            is_overridden=model.is_overridden,
             is_confirmed=model.is_confirmed,
             confirmed_by_email=model.confirmed_by.email if model.confirmed_by else None,
             confirmed_at=model.confirmed_at,

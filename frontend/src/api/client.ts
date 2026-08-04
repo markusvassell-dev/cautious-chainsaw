@@ -883,6 +883,18 @@ export type TaxRole =
   | 'meals_and_entertainment'
   | 'non_deductible';
 
+/** Every role, in the order they are offered. Derived from one place so a role added to
+ *  the union cannot be silently missing from the picker. */
+export const TAX_ROLES: TaxRole[] = [
+  'none',
+  'shareholder_loan',
+  'hst_collected',
+  'hst_input_tax_credit',
+  'amortization',
+  'meals_and_entertainment',
+  'non_deductible',
+];
+
 export const TAX_ROLE_LABEL: Record<TaxRole, string> = {
   none: '—',
   shareholder_loan: 'Shareholder loan',
@@ -940,6 +952,41 @@ export interface CcaPool {
   notes: string;
 }
 
+/** One line of the year-end working paper: unadjusted, adjustments, adjusted. */
+export interface WorkingLine {
+  account_code: string;
+  account_name: string;
+  account_type: string | null;
+  unadjusted_debit: string;
+  unadjusted_credit: string;
+  adjustment_debit: string;
+  adjustment_credit: string;
+  adjusted_debit: string;
+  adjusted_credit: string;
+  was_adjusted: boolean;
+}
+
+export interface WorkingTrialBalance {
+  lines: WorkingLine[];
+  has_unadjusted: boolean;
+  notes: string[];
+  unadjusted_debit: string;
+  unadjusted_credit: string;
+  adjustment_debit: string;
+  adjustment_credit: string;
+  adjusted_debit: string;
+  adjusted_credit: string;
+  balances: boolean;
+  out_by: string;
+}
+
+/** A class and its usual rate, offered as a default when a pool is created. */
+export interface CcaClass {
+  class_code: string;
+  rate_percent: number;
+  description: string;
+}
+
 export interface ScheduleEight {
   pools: CcaPool[];
   opening_ucc: string;
@@ -960,6 +1007,8 @@ export interface ScheduleOneItem {
   is_addition: boolean;
   amount: string;
   basis: string;
+  proposed_amount: string | null;
+  is_overridden: boolean;
   is_confirmed: boolean;
   confirmed_by_email: string | null;
   confirmed_at: string | null;
@@ -984,6 +1033,18 @@ export interface ShareholderLoanWatch {
   summary: string;
   has_debit_balance: boolean;
   accounts: [string, string][];
+}
+
+/** One return as filed. A record of what was reported, not a computed liability. */
+export interface HstReturn {
+  id: number;
+  label: string;
+  period_start: string | null;
+  period_end: string | null;
+  collected_filed: string;
+  itc_filed: string;
+  net_filed: string;
+  notes: string;
 }
 
 export interface HstReconciliation {

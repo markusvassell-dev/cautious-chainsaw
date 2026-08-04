@@ -204,8 +204,16 @@ class ScheduleOneItem(Base):
     is_addition: Mapped[bool] = mapped_column(default=True, nullable=False)
 
     amount: Mapped[Decimal] = mapped_column(Numeric(18, 2), default=0, nullable=False)
-    #: Where the proposed figure came from, in words a person can check.
+    #: Where the figure came from, in words a person can check. Kept in step with
+    #: `amount`: a line confirmed at something other than the proposal says so, rather
+    #: than leaving arithmetic on the page that no longer supports the number beside it.
     basis: Mapped[str] = mapped_column(String(400), default="", nullable=False)
+
+    #: What the system proposed, kept even after somebody confirms a different figure.
+    #: Null on a line that was never proposed — a custom line entered by hand. This is
+    #: what makes an override visible: "the accountant took a different view here" is a
+    #: fact a reviewer needs, and it is lost if confirming just overwrites the number.
+    proposed_amount: Mapped[Decimal | None] = mapped_column(Numeric(18, 2), nullable=True)
 
     #: Until this is true the amount is a suggestion, not the accountant's figure.
     is_confirmed: Mapped[bool] = mapped_column(default=False, nullable=False)
@@ -223,6 +231,15 @@ class ScheduleOneItem(Base):
     @property
     def signed_amount(self) -> Decimal:
         return self.amount if self.is_addition else -self.amount
+
+    @property
+    def is_overridden(self) -> bool:
+        """Whether a person confirmed a figure other than the one proposed."""
+        return (
+            self.is_confirmed
+            and self.proposed_amount is not None
+            and self.amount != self.proposed_amount
+        )
 
 
 class HstReturn(Base):

@@ -17,6 +17,7 @@ import Outputs from './pages/Outputs';
 import PrivacyCentre from './pages/PrivacyCentre';
 import Rules from './pages/Rules';
 import Runs from './pages/Runs';
+import TaxRates from './pages/TaxRates';
 import Users from './pages/Users';
 import WorkItems from './pages/WorkItems';
 
@@ -57,6 +58,7 @@ export default function App() {
         {/* Built in Phase 3 */}
         <Route path="/settings/clients" element={<ClientSettings />} />
         <Route path="/settings/books" element={<Books />} />
+        <Route path="/settings/tax-rates" element={<TaxRates />} />
 
         {/* Built in Phase 7 */}
         <Route path="/settings/privacy" element={<PrivacyCentre />} />
