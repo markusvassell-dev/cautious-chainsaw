@@ -162,3 +162,28 @@ def test_a_sqlite_url_survives_redaction_intact() -> None:
 
 def test_an_unset_database_url_says_so() -> None:
     assert redact_database_url("") == "(unset)"
+
+
+def test_a_rejected_bootstrap_password_is_reported_as_rejected() -> None:
+    """"Set" and "usable" are different, and only one of them lets anybody log in.
+
+    A bootstrap password that fails the complexity rules creates no account, and the only
+    symptom is "Incorrect email or password" on a login that cannot be passed — with both
+    variables visibly set in the dashboard. Saying "configured" there would be a lie that
+    costs somebody an afternoon.
+    """
+    rejected = Settings(
+        bootstrap_admin_email="admin@example.com",
+        bootstrap_admin_password="PICK_A_STRONG_TEMP_PASSWORD",  # no lower case, no digit
+    )
+    line = startup_summary(rejected, dashboard_mounted=False)
+    assert "PASSWORD IS REJECTED" in line
+    assert "must contain at least one digit" in line
+    # The password itself still never appears.
+    assert "PICK_A_STRONG_TEMP_PASSWORD" not in line
+
+    accepted = Settings(
+        bootstrap_admin_email="admin@example.com",
+        bootstrap_admin_password="Fine1Password",
+    )
+    assert "bootstrap_admin=set" in startup_summary(accepted, dashboard_mounted=False)

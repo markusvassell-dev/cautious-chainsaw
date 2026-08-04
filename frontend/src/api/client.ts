@@ -64,14 +64,46 @@ function safeParse(text: string): unknown {
   }
 }
 
+/** Field names as a person would write them, for validation messages. */
+const FIELD_LABEL: Record<string, string> = {
+  email: 'Email',
+  password: 'Password',
+  new_password: 'New password',
+  current_password: 'Current password',
+};
+
+/**
+ * Turn one FastAPI validation error into a sentence.
+ *
+ * Pydantic writes for developers: "value is not a valid email address: An email address
+ * must have an @-sign." The leading "value" is the field it was handed, not a word anyone
+ * reading a login screen has any use for. Name the field instead, and start with a capital.
+ */
+function readableValidationError(error: { loc?: unknown[]; msg?: string }): string {
+  const message = (error.msg ?? '').replace(/^Value error,\s*/i, '').trim();
+  if (!message) return '';
+
+  // `loc` is ["body", "email"] — the field is the last element.
+  const field = Array.isArray(error.loc) ? String(error.loc[error.loc.length - 1] ?? '') : '';
+  const label = FIELD_LABEL[field];
+
+  // Pydantic starts several messages with the literal word "value".
+  const withoutValue = message.replace(/^value\s+/i, '');
+  const body = label ? withoutValue : message;
+  const sentence = label ? `${label} ${body}` : body.charAt(0).toUpperCase() + body.slice(1);
+  return sentence.endsWith('.') ? sentence : `${sentence}.`;
+}
+
 function errorMessage(payload: unknown, status: number): string {
   if (payload && typeof payload === 'object' && 'detail' in payload) {
     const detail = (payload as { detail: unknown }).detail;
     if (typeof detail === 'string') return detail;
     // FastAPI validation errors arrive as a list of objects.
     if (Array.isArray(detail) && detail.length > 0) {
-      const first = detail[0] as { msg?: string };
-      if (first?.msg) return first.msg;
+      const readable = detail
+        .map((entry) => readableValidationError(entry as { loc?: unknown[]; msg?: string }))
+        .filter(Boolean);
+      if (readable.length > 0) return readable.join(' ');
     }
   }
   return `Request failed (HTTP ${status})`;

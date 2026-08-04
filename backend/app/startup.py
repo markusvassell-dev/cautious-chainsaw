@@ -17,6 +17,7 @@ import os
 from urllib.parse import urlparse
 
 from app.config import Settings
+from app.core.security import password_problems
 
 
 def redact_database_url(url: str) -> str:
@@ -43,11 +44,19 @@ def redact_database_url(url: str) -> str:
 def startup_summary(settings: Settings, *, dashboard_mounted: bool) -> str:
     """One line describing the deployment, safe to log anywhere."""
     port = os.environ.get("PORT", "(unset — the server picks its own default)")
-    bootstrap = (
-        "configured"
-        if settings.bootstrap_admin_email and settings.bootstrap_admin_password
-        else "NOT configured — nobody can log in"
-    )
+
+    # "Set" is not the same as "usable". A bootstrap password that fails the complexity
+    # rules creates no account at all, and the only symptom is "Incorrect email or
+    # password" on a login nobody can pass — so say which of the two this is.
+    if not settings.bootstrap_admin_email or not settings.bootstrap_admin_password:
+        bootstrap = "NOT set — no admin will be created"
+    else:
+        problems = password_problems(settings.bootstrap_admin_password)
+        bootstrap = (
+            f"set but the PASSWORD IS REJECTED ({'; '.join(problems)}) — no admin created"
+            if problems
+            else "set"
+        )
     return (
         "starting: "
         f"environment={settings.environment} "
