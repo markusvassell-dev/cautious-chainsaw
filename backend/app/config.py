@@ -10,11 +10,21 @@ from __future__ import annotations
 
 import logging
 from functools import lru_cache
+from typing import Annotated
 
 from pydantic import Field, field_validator, model_validator
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 logger = logging.getLogger(__name__)
+
+#: A list read from one comma-separated environment variable.
+#:
+#: `NoDecode` is the load-bearing part. Without it pydantic-settings sees a `list` field,
+#: assumes the environment holds JSON, and calls `json.loads` on the raw string *before*
+#: any validator runs — so `CORS_ORIGINS=https://app.example.com` does not fall back to
+#: comma splitting, it raises `SettingsError` and the process dies at import time. Opting
+#: out of that decoding is what lets `_split_csv` below see the string at all.
+CsvList = Annotated[list[str], NoDecode]
 
 
 class Settings(BaseSettings):
@@ -32,7 +42,7 @@ class Settings(BaseSettings):
     )
     environment: str = "development"
     log_level: str = "INFO"
-    cors_origins: list[str] = Field(default_factory=lambda: ["http://localhost:5173"])
+    cors_origins: CsvList = Field(default_factory=lambda: ["http://localhost:5173"])
     # Whether an X-Forwarded-For header may be believed. True behind Railway's router,
     # which is the normal deployment. Set it False if the app is ever reachable directly:
     # a client can send any XFF it likes, and the login rate limiter counts per IP.
@@ -71,8 +81,8 @@ class Settings(BaseSettings):
     # `files.karbonhq.com`. Set it explicitly if your tenant serves documents from a
     # different domain, or if the derivation is wrong for your TLD (it assumes the last
     # two labels are the registrable domain, which is wrong for e.g. `karbon.co.uk`).
-    karbon_allowed_download_hosts: list[str] = Field(default_factory=list)
-    karbon_work_item_patterns: list[str] = Field(
+    karbon_allowed_download_hosts: CsvList = Field(default_factory=list)
+    karbon_work_item_patterns: CsvList = Field(
         default_factory=lambda: [
             "client-bookkeeping",
             "client bookkeeping",
@@ -138,7 +148,7 @@ class Settings(BaseSettings):
     # Titles that mark a *completed prior-year* work item worth mining for a baseline.
     # Separate from the current-year patterns: "T2" and "corporate tax" belong here
     # because a finished tax engagement is a good baseline but not a bookkeeping job.
-    prior_year_work_item_patterns: list[str] = Field(
+    prior_year_work_item_patterns: CsvList = Field(
         default_factory=lambda: [
             "bookkeeping",
             "T2",
@@ -149,7 +159,7 @@ class Settings(BaseSettings):
         ]
     )
     # Karbon statuses that mean "finished". Matched case-insensitively as substrings.
-    prior_year_completed_statuses: list[str] = Field(
+    prior_year_completed_statuses: CsvList = Field(
         default_factory=lambda: ["completed", "complete", "closed", "done", "filed"]
     )
 

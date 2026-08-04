@@ -26,7 +26,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.config import Settings
+from app.config import Settings, get_settings
 from app.core.audit import client_ip
 from app.core.http import content_disposition
 from app.integrations.karbon.client import KarbonClient, KarbonError, KarbonUntrustedHost
@@ -577,3 +577,49 @@ def test_the_per_ip_limiter_attributes_failures_to_the_proxy_hop(
         )
     }
     assert addresses == {"203.0.113.7"}
+
+
+# --- Configuration that only breaks in deployment -------------------------
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "CORS_ORIGINS",
+        "KARBON_ALLOWED_DOWNLOAD_HOSTS",
+        "KARBON_WORK_ITEM_PATTERNS",
+        "PRIOR_YEAR_WORK_ITEM_PATTERNS",
+        "PRIOR_YEAR_COMPLETED_STATUSES",
+    ],
+)
+def test_a_list_setting_accepts_a_plain_comma_separated_value(
+    name: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Every list setting is documented as comma-separated, so it has to parse that way.
+
+    pydantic-settings sees a `list` field and assumes the environment holds JSON: it calls
+    `json.loads` on the raw string *before* any validator runs. Without `NoDecode` the
+    comma-splitting validator never sees the value, and `CORS_ORIGINS=https://app.example.com`
+    raises `SettingsError` at import time — the process dies before it can log why. This is
+    invisible in development, where these are all left at their defaults, and fatal on the
+    first deploy that sets one.
+    """
+    get_settings.cache_clear()
+    monkeypatch.setenv(name, "first.example.com, second.example.com")
+    try:
+        value = getattr(Settings(), name.lower())
+        assert value == ["first.example.com", "second.example.com"]
+    finally:
+        get_settings.cache_clear()
+
+
+def test_a_single_value_list_setting_needs_no_brackets(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The overwhelmingly common case: one origin, written the obvious way."""
+    get_settings.cache_clear()
+    monkeypatch.setenv("CORS_ORIGINS", "https://books.example.com")
+    try:
+        assert Settings().cors_origins == ["https://books.example.com"]
+    finally:
+        get_settings.cache_clear()
